@@ -133,6 +133,42 @@ function obtenerValorPorNombre(record: any, nombres: string[]): any {
   return clave ? record[clave] : undefined
 }
 
+async function generarPdfReciboEnUnaPagina(webContents: any): Promise<Buffer> {
+  const estiloOriginal = await webContents.executeJavaScript(`(() => {
+    const recibo = document.getElementById('area-recibo')
+    if (!recibo) return null
+
+    const estilo = recibo.getAttribute('style')
+    recibo.style.setProperty('width', '756px', 'important')
+    recibo.style.setProperty('max-width', '756px', 'important')
+    recibo.style.setProperty('padding', '0', 'important')
+    recibo.style.setProperty('margin', '0', 'important')
+    recibo.style.setProperty('border', '0', 'important')
+    recibo.style.setProperty('box-shadow', 'none', 'important')
+    recibo.style.setProperty('zoom', '1', 'important')
+
+    const alto = recibo.getBoundingClientRect().height
+    const escala = Math.min(1, 1020 / Math.max(alto, 1))
+    recibo.style.setProperty('zoom', String(escala), 'important')
+    return estilo
+  })()`)
+
+  try {
+    return await webContents.printToPDF({
+      pageSize: 'A4',
+      printBackground: true,
+      margins: { top: 0.2, bottom: 0.2, left: 0.2, right: 0.2 }
+    })
+  } finally {
+    if (estiloOriginal !== null) {
+      await webContents.executeJavaScript(`(() => {
+        const recibo = document.getElementById('area-recibo')
+        if (recibo) recibo.setAttribute('style', ${JSON.stringify(estiloOriginal)})
+      })()`)
+    }
+  }
+}
+
 ipcMain.handle('dialog:seleccionarCarpeta', async () => {
   if (!win) return null
   const { canceled, filePaths } = await dialog.showOpenDialog(win, {
@@ -149,13 +185,16 @@ ipcMain.handle('empresa:cargarDatos', async (_: any, rutaCarpeta: string) => {
       .filter((archivo: string) => archivo.toLowerCase().endsWith('.dbf'))
       .sort()
     const tablasRelevantes = tablasDbf.filter((archivo: string) =>
-      /^(empleado|activida|categori|concepto|liquidac|movimien|empresa|provincia|ctasbanc)\.dbf$/i.test(archivo)
+      /^(empleado|activeemp|activida|categori|concepto|liquidac|movimien|empresa|provincia|ctasbanc)\.dbf$/i.test(archivo)
     )
     console.debug('[DBF] Tablas relevantes disponibles:', tablasRelevantes)
 
     const empresa = leerTablaSiExiste(rutaCarpeta, 'empresa')
     const liquidaciones = leerTablaSiExiste(rutaCarpeta, 'liquidac')
-    const empleados = leerTablaSiExiste(rutaCarpeta, 'empleado')
+    const empleadosPrincipales = leerTablaSiExiste(rutaCarpeta, 'empleado')
+    const empleados = empleadosPrincipales.length > 0
+      ? empleadosPrincipales
+      : leerTablaSiExiste(rutaCarpeta, 'activeemp')
     const actividades = leerTablaSiExiste(rutaCarpeta, 'activida')
     const categorias = leerTablaSiExiste(rutaCarpeta, 'categori')
     const provincias = leerTablaSiExiste(rutaCarpeta, 'provincia')
@@ -180,32 +219,49 @@ ipcMain.handle('empresa:cargarDatos', async (_: any, rutaCarpeta: string) => {
       EM_CODCAT: empleado.EM_CODCAT,
     })).slice(0, 20))
 
+    const normalizarCodigoCategoria = (valor: any): string => String(valor ?? '').trim()
     const categoriasPorCodigo: Record<string, string> = {}
+    const basicosPorCodigo: Record<string, number> = {}
     categorias.forEach((categoria: any) => {
-      const codigo = String(categoria.CA_CODIGO ?? '').trim()
-      const nombre = String(categoria.CA_NOMBRE ?? '').trim()
-      if (codigo && nombre) categoriasPorCodigo[codigo] = nombre
-    })
-
-    const fechaIngresoPorEmpleado: Record<string, any> = {}
-    actividades.forEach((actividad: any) => {
-      const codigoEmpleado = obtenerValorPorNombre(actividad, ['AC_CODIGO', 'AC_CODIGOEMPLEADO', 'EM_CODIGO', 'CODIGO', 'LEGAJO'])
-      const fechaIngreso = obtenerValorPorNombre(actividad, ['AC_FECHING', 'AC_FECHAING', 'FECHAING', 'FECHA_INGRESO'])
-      if (codigoEmpleado !== undefined && fechaIngreso !== undefined && fechaIngreso !== null && String(fechaIngreso).trim() !== '') {
-        fechaIngresoPorEmpleado[String(Number(codigoEmpleado))] = fechaIngreso
+      const codigo = obtenerValorPorNombre(categoria, ['CA_CODIGO'])
+      const nombre = obtenerValorPorNombre(categoria, ['CA_NOMBRE'])
+      const monto = Number(obtenerValorPorNombre(categoria, ['CA_MONTO'])) || 0
+      const claveCodigo = normalizarCodigoCategoria(codigo).toUpperCase()
+      const descripcion = String(nombre ?? '').trim()
+      if (claveCodigo) {
+        if (descripcion) categoriasPorCodigo[claveCodigo] = descripcion
+        basicosPorCodigo[claveCodigo] = monto
       }
     })
-    console.debug('[DBF] Activida: registros de fecha de ingreso:', Object.keys(fechaIngresoPorEmpleado).length)
+
+    const actividadesPorEmpleado: Record<string, { fechaIngreso: any; fechaIngresoReconocida: any; codigoCategoria: any }> = {}
+    actividades.forEach((actividad: any) => {
+      const codigoEmpleado = obtenerValorPorNombre(actividad, ['EM_CODIGO', 'AC_CODIGO', 'AC_CODIGOEMPLEADO', 'CODIGO', 'LEGAJO'])
+      const claveEmpleado = String(codigoEmpleado ?? '').trim()
+      if (!claveEmpleado) return
+
+      actividadesPorEmpleado[claveEmpleado] = {
+        fechaIngreso: obtenerValorPorNombre(actividad, ['AC_FECHING', 'AC_FECHAING', 'FECHAING', 'FECHA_INGRESO']),
+        fechaIngresoReconocida: obtenerValorPorNombre(actividad, ['AC_FINGREC', 'AC_FECHINGREC', 'AC_FECHAINGREC', 'FECHA_INGRESO_RECONOCIDA']),
+        codigoCategoria: obtenerValorPorNombre(actividad, ['CA_CODIGO']),
+      }
+    })
+    console.debug('[DBF] Activida: registros asociados a empleados:', Object.keys(actividadesPorEmpleado).length)
 
     const empleadosConCategoria = empleados.map((empleado: any) => {
-      const codigoCategoria = empleado.TCA_CODIGO ?? empleado.EM_AF_CA
-      const codigoNormalizado = String(codigoCategoria ?? '').trim()
-      const codigoEmpleado = String(Number(empleado.EM_CODIGO))
+      const claveEmpleado = String(obtenerValorPorNombre(empleado, ['EM_CODIGO', 'AC_CODIGO']) ?? '').trim()
+      const actividad = actividadesPorEmpleado[claveEmpleado]
+      const codigoCategoriaEmpleado = obtenerValorPorNombre(empleado, ['EM_AF_CA', 'EM_CATEG', 'EM_CATEGOR', 'EM_CATEGORIA', 'EM_CODCAT', 'EM_CODCATEG', 'EM_CODCATEGORIA', 'EM_CACOD', 'EM_CACODIGO', 'EM_CA_COD', 'EM_CA_CODIGO', 'EM_CATEGO', 'TCA_CODIGO'])
+      const codigoCategoria = String(actividad?.codigoCategoria ?? codigoCategoriaEmpleado ?? '').trim()
+      const codigoNormalizado = normalizarCodigoCategoria(codigoCategoria).toUpperCase()
       return {
         ...empleado,
-        CATEGORIA_CODIGO: codigoNormalizado,
-        CATEGORIA_NOMBRE: categoriasPorCodigo[codigoNormalizado] || '',
-        FECHA_INGRESO_AUTOMATICA: fechaIngresoPorEmpleado[codigoEmpleado] || ''
+        CATEGORIA_CODIGO: codigoCategoria,
+        CATEGORIA_CAMPO: actividad?.codigoCategoria ? 'ACTIVIDA.CA_CODIGO' : codigoCategoriaEmpleado ? 'EMPLEADO' : '',
+        CATEGORIA_NOMBRE: categoriasPorCodigo[codigoNormalizado] || 'S/D',
+        CATEGORIA_BASICO: basicosPorCodigo[codigoNormalizado] || 0,
+        FECHA_INGRESO_AUTOMATICA: actividad?.fechaIngreso ?? '',
+        FECHA_INGRESO_RECONOCIDA_AUTOMATICA: actividad?.fechaIngresoReconocida ?? ''
       }
     })
 
@@ -249,11 +305,7 @@ ipcMain.handle('recibo:guardarPdf', async (event: any, nombreSugerido: string) =
   if (canceled || !filePath) return false
 
   try {
-    const data = await event.sender.printToPDF({
-      pageSize: 'A4',
-      printBackground: true,
-      margins: { top: 0.2, bottom: 0.2, left: 0.2, right: 0.2 }
-    })
+    const data = await generarPdfReciboEnUnaPagina(event.sender)
     fs.writeFileSync(filePath, data)
     return true
   } catch (error) {
@@ -274,11 +326,7 @@ ipcMain.handle('dialog:seleccionarCarpetaDestino', async () => {
 ipcMain.handle('recibo:guardarPdfSilencioso', async (event: any, { rutaDestino, nombreArchivo }: { rutaDestino: string; nombreArchivo: string }) => {
   try {
     const rutaCompleta = path.join(rutaDestino, nombreArchivo)
-    const data = await event.sender.printToPDF({
-      pageSize: 'A4',
-      printBackground: true,
-      margins: { top: 0.2, bottom: 0.2, left: 0.2, right: 0.2 }
-    })
+    const data = await generarPdfReciboEnUnaPagina(event.sender)
     fs.writeFileSync(rutaCompleta, data)
     return true
   } catch (error) {

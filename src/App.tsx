@@ -6,6 +6,7 @@ import { generarArchivoARCA, descargarTxtLSD, ReciboArca } from '../src/utils/ar
 interface BancoOpcion {
   valor: string
   etiqueta: string
+  codigo: string
 }
 
 export default function App() {
@@ -14,6 +15,7 @@ export default function App() {
   const [liquidaciones, setLiquidaciones] = useState<any[]>([])
   const [empleados, setEmpleados] = useState<any[]>([])
   const [bancosDisponibles, setBancosDisponibles] = useState<BancoOpcion[]>([])
+  const [bancosPorCodigo, setBancosPorCodigo] = useState<Record<string, string>>({})
   const [conceptosMap, setConceptosMap] = useState<Record<string, string>>({})
 
   const [idLiqSeleccionada, setIdLiqSeleccionada] = useState<number | ''>('')
@@ -30,6 +32,15 @@ export default function App() {
   const [bancoCargasSociales, setBancoCargasSociales] = useState<string>('')
   const [bancoPagoSueldo, setBancoPagoSueldo] = useState<string>('')
   const [mostrarCodigo, setMostrarCodigo] = useState<boolean>(true)
+  const [incluirScvo, setIncluirScvo] = useState<boolean>(true)
+  const [incluirCct, setIncluirCct] = useState<boolean>(true)
+  const [incluirArt, setIncluirArt] = useState<boolean>(true)
+  const [incluirFFEP, setIncluirFFEP] = useState<boolean>(false)
+  const [valorFFEP, setValorFFEP] = useState<string>('1935')
+  const [valorSeguroCCT, setValorSeguroCCT] = useState<string>('8045.65')
+  const [incluirSeguroAsimra, setIncluirSeguroAsimra] = useState<boolean>(false)
+  const [valorSeguroAsimra, setValorSeguroAsimra] = useState<number>(8648)
+  const [fechaPagoManual, setFechaPagoManual] = useState<string>('')
 
   // Estados para el Modal del CUIT (Solución al prompt de Electron)
   const [mostrarModalCuit, setMostrarModalCuit] = useState<boolean>(false)
@@ -44,14 +55,14 @@ export default function App() {
 
   const normalizarBanco = (b: any): BancoOpcion => {
     const nombre = String(
-      b.CB_DESCRI || b.CB_BANCO || b.CB_DESCRIP || b.CB_NOMBRE || b.DESCRI || b.BANCO || ''
+      b.CB_DESCRI || b.CB_BANCO || b.CB_DESCRIP || b.CB_NOMBRE || b.BA_DESCRI || b.BA_NOMBRE || b.DESCRI || b.BANCO || ''
     ).trim()
     const nroCta = String(b.CB_NUMCTA || b.CB_NROCUE || b.CB_NUMERO || b.CB_CUENTA || '').trim()
-    const codigo = String(b.CB_CODIGO || '').trim()
+    const codigo = String(b.CB_CODIGO || b.BA_CODIGO || b.BC_CODIGO || '').trim()
 
     const etiqueta = nombre && nroCta ? `${nombre} (Cta: ${nroCta})` : nombre || `Cuenta #${codigo}`
     const valor = nombre || etiqueta
-    return { valor, etiqueta }
+    return { valor, etiqueta, codigo }
   }
 
   const cargarEmpresaDesdeRuta = async (ruta: string) => {
@@ -66,7 +77,7 @@ export default function App() {
         const normalizarCodigo = (valor: any) => {
           const texto = String(valor ?? '').trim()
           const numerico = Number(texto)
-          return texto && Number.isFinite(numerico) ? String(numerico) : texto
+          return texto && Number.isFinite(numerico) ? String(numerico) : texto.toUpperCase()
         }
 
         const categoriasMap: Record<string, string> = {}
@@ -97,21 +108,17 @@ export default function App() {
         })
 
         const empleadosConCategoria = (res.empleados || []).map((empleado: any) => {
-          const clavesCodigoCategoria = ['TCA_CODIGO', 'EM_AF_CA', 'EM_CACOD', 'EM_CACODIGO', 'EM_CA_COD', 'EM_CA_CODIGO', 'EM_CODCAT', 'EM_CODCATEG', 'EM_CODCATEGORIA', 'EM_CATEG', 'EM_CATEGO', 'EM_CATEGORIA', 'EM_CATEGOR']
+          const clavesCodigoCategoria = ['EM_AF_CA', 'EM_CATEG', 'EM_CATEGOR', 'EM_CATEGORIA', 'EM_CODCAT', 'EM_CODCATEG', 'EM_CODCATEGORIA', 'EM_CACOD', 'EM_CACODIGO', 'EM_CA_COD', 'EM_CA_CODIGO', 'EM_CATEGO', 'TCA_CODIGO']
           const claveCodigoCategoria = clavesCodigoCategoria.find((clave) => {
             return Object.prototype.hasOwnProperty.call(empleado, clave) && categoriasMap[normalizarCodigo(empleado[clave])] !== undefined
           })
-          const claveCoincidente = claveCodigoCategoria || Object.keys(empleado).find((clave) => {
-            if (/legajo|cuil|dni|importe|sueldo|haber|descuento|fecha/i.test(clave)) return false
-            return categoriasMap[normalizarCodigo(empleado[clave])] !== undefined
-          })
-          const codigoCategoria = claveCoincidente ? empleado[claveCoincidente] : undefined
-          const nombreCategoria = categoriasMap[normalizarCodigo(codigoCategoria)] || empleado.CATEGORIA_NOMBRE
+          const codigoCategoria = claveCodigoCategoria ? empleado[claveCodigoCategoria] : undefined
+          const nombreCategoria = String(empleado.CATEGORIA_NOMBRE || '').trim() || categoriasMap[normalizarCodigo(codigoCategoria)] || 'S/D'
           return {
             ...empleado,
             CATEGORIA_CODIGO: codigoCategoria ?? empleado.CATEGORIA_CODIGO ?? '',
-            CATEGORIA_CAMPO: claveCoincidente || '',
-            CATEGORIA_NOMBRE: nombreCategoria || ''
+            CATEGORIA_CAMPO: claveCodigoCategoria || '',
+            CATEGORIA_NOMBRE: nombreCategoria
           }
         })
 
@@ -122,11 +129,20 @@ export default function App() {
         })
 
         const bancosParsed = (res.bancos || []).map(normalizarBanco).filter((b: BancoOpcion) => b.valor.length > 0)
+        const mapaBancos = bancosParsed.reduce((mapa: Record<string, string>, banco: BancoOpcion) => {
+          if (banco.codigo) {
+            mapa[banco.codigo] = banco.valor
+            const codigoNumerico = Number(banco.codigo)
+            if (Number.isFinite(codigoNumerico)) mapa[String(codigoNumerico)] = banco.valor
+          }
+          return mapa
+        }, {})
 
         setEmpresa(empresaData)
         setLiquidaciones(liquidacionesOrdenadas)
         setEmpleados(empleadosOrdenados)
         setBancosDisponibles(bancosParsed)
+        setBancosPorCodigo(mapaBancos)
         const clavesEmpleado = Array.from(new Set(empleadosOrdenados.flatMap((empleado: any) => Object.keys(empleado))))
         const clavesCategoria = clavesEmpleado.filter((clave) => /categor|cat|puesto|cargo|escala/i.test(clave))
         console.debug('[DBF] Claves de empleado relacionadas con categoría:', clavesCategoria)
@@ -256,6 +272,7 @@ export default function App() {
       return;
     }
 
+    const liquidacionLocal = liquidaciones.find((l) => l.IN_IDENTIF === idLiqSeleccionada);
     const recibosParaArca: ReciboArca[] = legajosConMovimientos.map(legajo => {
       const emp = empleados.find(e => String(e.EM_CODIGO).trim() === legajo);
       const datosProcesados = procesarLiquidacionEmpleado(
@@ -264,6 +281,18 @@ export default function App() {
         conceptosMap,
         emp,
         liquidacionActual?.IN_FECHA || new Date(),
+        {
+          incluirScvo,
+          incluirCct,
+          incluirArt,
+          incluirFFEP,
+          valorFFEP: Number(valorFFEP) || 0,
+          valorSeguroCCT: Number(valorSeguroCCT) || 0,
+          incluirSeguroAsimra,
+          valorSeguroAsimra,
+          periodo: [liquidacionLocal?.IN_DESCRIP, periodoPagado, liquidacionLocal?.IN_ABREVIA].filter(Boolean).join(' '),
+          fechaPagoManual,
+        },
       );
       
       return {
@@ -279,7 +308,6 @@ export default function App() {
       };
     }).filter(r => r.cuil);
 
-    const liquidacionLocal = liquidaciones.find((l) => l.IN_IDENTIF === idLiqSeleccionada);
     const rawPeriodo = periodoPagado || liquidacionLocal?.IN_ABREVIA || '';
     let periodoArca = rawPeriodo.replace(/\D/g, ''); 
     
@@ -332,6 +360,19 @@ export default function App() {
 
 const empleadoActual = empleados.find((e) => String(Number(e.EM_CODIGO)) === String(Number(legajoSeleccionado)))
 const liquidacionActual = liquidaciones.find((l) => l.IN_IDENTIF === idLiqSeleccionada)
+const opcionesConceptos = {
+  incluirScvo,
+  incluirCct,
+  incluirArt,
+  incluirFFEP,
+  valorFFEP: Number(valorFFEP) || 0,
+  valorSeguroCCT: Number(valorSeguroCCT) || 0,
+  incluirSeguroAsimra,
+  valorSeguroAsimra,
+  periodo: [liquidacionActual?.IN_DESCRIP, periodoPagado, liquidacionActual?.IN_ABREVIA].filter(Boolean).join(' '),
+  fechaPagoManual,
+  bancosPorCodigo,
+}
 
 const datosRecibo = legajoSeleccionado && movimientos.length > 0
   ? procesarLiquidacionEmpleado(
@@ -340,6 +381,7 @@ const datosRecibo = legajoSeleccionado && movimientos.length > 0
       conceptosMap,
       empleadoActual,
       liquidacionActual?.IN_FECHA || new Date(),
+      opcionesConceptos,
     )
   : null
   
@@ -501,7 +543,17 @@ const datosRecibo = legajoSeleccionado && movimientos.length > 0
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-400 mb-1">Diseño del recibo</label>
+              <label className="block text-xs font-semibold text-slate-400 mb-2">Opciones del recibo</label>
+              <label className="mb-3 block rounded border border-sky-700/70 bg-slate-900 p-2 text-[11px] font-semibold text-slate-200">
+                <span className="mb-1 block">Fecha de Pago en Recibo</span>
+                <input
+                  type="date"
+                  value={fechaPagoManual}
+                  onChange={(e) => setFechaPagoManual(e.target.value)}
+                  disabled={!!procesandoLote}
+                  className="w-full rounded border border-slate-600 bg-slate-800 px-2 py-1.5 text-sm text-white focus:border-sky-500 focus:outline-none disabled:opacity-50"
+                />
+              </label>
               <label className="flex items-center gap-2 mt-3 text-[11px] text-slate-300">
                 <input
                   type="checkbox"
@@ -512,6 +564,88 @@ const datosRecibo = legajoSeleccionado && movimientos.length > 0
                 />
                 Mostrar columna Código
               </label>
+              <div className="mt-2 space-y-1 border-t border-slate-700 pt-2">
+                <label className="flex items-center gap-2 text-[11px] text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={incluirScvo}
+                    onChange={(e) => setIncluirScvo(e.target.checked)}
+                    disabled={!!procesandoLote}
+                    className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-500"
+                  />
+                  Incluir SCVO (Seguro Colectivo de Vida Obligatorio)
+                </label>
+                <label className="flex items-center gap-2 text-[11px] text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={incluirCct}
+                    onChange={(e) => setIncluirCct(e.target.checked)}
+                    disabled={!!procesandoLote}
+                    className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-500"
+                  />
+                  <span>Incluir Seguro de CCT</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={valorSeguroCCT}
+                    onChange={(e) => setValorSeguroCCT(e.target.value)}
+                    disabled={!!procesandoLote || !incluirCct}
+                    aria-label="Valor del Seguro de CCT"
+                    className="w-28 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-right text-slate-200 disabled:opacity-50"
+                  />
+                </label>
+                <label className="flex items-center gap-2 text-[11px] text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={incluirSeguroAsimra}
+                    onChange={(e) => setIncluirSeguroAsimra(e.target.checked)}
+                    disabled={!!procesandoLote}
+                    className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-500"
+                  />
+                  <span>Incluir Seguro ASIMRA</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={valorSeguroAsimra}
+                    onChange={(e) => setValorSeguroAsimra(Number(e.target.value))}
+                    disabled={!!procesandoLote || !incluirSeguroAsimra}
+                    aria-label="Valor del Seguro ASIMRA"
+                    className="w-28 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-right text-slate-200 disabled:opacity-50"
+                  />
+                </label>
+                <label className="flex items-center gap-2 text-[11px] text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={incluirArt}
+                    onChange={(e) => setIncluirArt(e.target.checked)}
+                    disabled={!!procesandoLote}
+                    className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-500"
+                  />
+                  Incluir ART
+                </label>
+                <label className="flex items-center gap-2 text-[11px] text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={incluirFFEP}
+                    onChange={(e) => setIncluirFFEP(e.target.checked)}
+                    disabled={!!procesandoLote}
+                    className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-500"
+                  />
+                  <span>Incluir cuota FFEP</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={valorFFEP}
+                    onChange={(e) => setValorFFEP(e.target.value)}
+                    disabled={!!procesandoLote || !incluirFFEP}
+                    aria-label="Valor de la cuota FFEP"
+                    className="w-28 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-right text-slate-200 disabled:opacity-50"
+                  />
+                </label>
+              </div>
             </div>
           </div>
 
@@ -657,6 +791,7 @@ const datosRecibo = legajoSeleccionado && movimientos.length > 0
                 datos={datosRecibo}
                 datosDeposito={datosDepositoObj}
                 mostrarCodigo={mostrarCodigo}
+                opcionesConceptos={opcionesConceptos}
               />
             </div>
           )}

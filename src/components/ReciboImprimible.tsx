@@ -1,4 +1,4 @@
-import { DatosReciboProcesados, calcularAniosAntiguedad, esConceptoNoRemunerativo, formatearFechaVisual } from '../utils/reciboMapper'
+import { DatosReciboProcesados, OpcionesConceptosRecibo, debeIncluirConceptoOpcional, calcularAniosAntiguedad, esConceptoNoRemunerativo, formatearFechaVisual } from '../utils/reciboMapper'
 import { numeroALetras } from '../utils/numeroALetras'
 
 export interface DatosDepositoSocial {
@@ -16,6 +16,7 @@ interface Props {
   datos: DatosReciboProcesados
   datosDeposito?: DatosDepositoSocial
   mostrarCodigo?: boolean
+  opcionesConceptos: OpcionesConceptosRecibo
 }
 
 const fmt = (valor: number) =>
@@ -196,7 +197,7 @@ function GraficoCargasSVG({ sueldoNeto, seguridadSocialEmpleador, costoSindical,
 }
 // -----------------------------------------------------------
 
-export function ReciboImprimible({ empresa, empleado, liquidacion, datos, datosDeposito, mostrarCodigo = true }: Props) {
+export function ReciboImprimible({ empresa, empleado, liquidacion, datos, datosDeposito, mostrarCodigo = true, opcionesConceptos }: Props) {
   const nombreEmpresa = String(empresa?.EM_NOMBRE || '').trim()
   const cuitEmpresa = detectarCuitEmpresa(empresa)
   const { direccion, cp, partido, provincia } = obtenerDomicilioFiscalEmpresa(empresa)
@@ -206,19 +207,25 @@ export function ReciboImprimible({ empresa, empleado, liquidacion, datos, datosD
   const nombreEmpleado = `${ape}, ${nom}`
   const cuilEmpleado = empleado?.EM_CUIL || 'S/D'
   const legajo = String(empleado?.EM_CODIGO || '').trim()
-  const categoriaEmpleado = String(
-    empleado?.CATEGORIA_NOMBRE ||
-    empleado?.EM_CATEGORIA || empleado?.EM_CATEGOR || empleado?.EM_CATEG ||
-    empleado?.EM_DESCCAT || empleado?.EM_CODCAT || empleado?.EM_CODCATE || ''
-  ).trim() || 'S/D'
+  const clavesCategoria = ['CATEGORIA_NOMBRE', 'EM_DESCCAT', 'EM_CATEGORIA', 'EM_CATEGOR', 'EM_CATEG', 'CATEGORIA', 'CALIFICACION', 'EM_CALIFIC', 'EM_CODCAT', 'EM_CODCATE']
+  const claveCategoria = clavesCategoria.find((clave) => empleado?.[clave] !== undefined && empleado?.[clave] !== null && String(empleado[clave]).trim() !== '')
+  const categoriaDinamica = (claveCategoria ? empleado[claveCategoria] : undefined) ?? Object.entries(empleado || {}).find(([clave, valor]) =>
+    /(CATEG|CALIFIC)/i.test(clave) && valor !== undefined && valor !== null && String(valor).trim() !== ''
+  )?.[1]
+  const categoriaEmpleado = String(categoriaDinamica ?? '').trim() || 'S/D'
+  if (import.meta.env.DEV) {
+    console.debug('[RECIBO] Diagnóstico completo de categoría:', { empleado, campoCategoria: claveCategoria || 'propiedad dinámica', categoria: categoriaEmpleado })
+  }
 
   const fechaIngreso = formatearFechaVisual(datos.fechaIngresoEmpleado)
+  const fechaIngresoReconocida = String(datos.fechaIngresoReconocidaEmpleado || '-')
   const antiguedad = calcularAniosAntiguedad(datos.fechaIngresoEmpleado, liquidacion?.IN_FECHA)
 
   const letras = numeroALetras(datos.netoAPercibir)
   const letrasFormateadas = letras.charAt(0).toUpperCase() + letras.slice(1)
 
   const sueldoNeto = datos.netoAPercibir
+  const basicoConvenio = datos.basicoConvenio > 0 ? datos.basicoConvenio : datos.sueldoBruto
   const seguridadSocialEmpleador = datos.cargasSociales.seguridadSocial.empleador
   const costoSindical = datos.cuotaSindicato
   const obraSocial = datos.cargasSociales.obraSocial.total
@@ -236,11 +243,11 @@ export function ReciboImprimible({ empresa, empleado, liquidacion, datos, datosD
 
   const haberesRemunerativos = datos.haberes.filter((concepto) => {
     const codigo = Number(concepto.codigo)
-    return !esConceptoNoRemunerativo(codigo)
+    return !esConceptoNoRemunerativo(codigo, concepto.descripcion)
   })
   const haberesNoRemunerativos = datos.haberes.filter((concepto) => {
     const codigo = Number(concepto.codigo)
-    return esConceptoNoRemunerativo(codigo)
+    return esConceptoNoRemunerativo(codigo, concepto.descripcion)
   })
 
   const renderFilaConcepto = (concepto: typeof datos.haberes[number], indice: number, esDescuento = false) => (
@@ -256,8 +263,12 @@ export function ReciboImprimible({ empresa, empleado, liquidacion, datos, datosD
           </span>
         ))}
       </td>
-      <td className="p-1 text-right font-mono border-r border-gray-200">{formatearCantidad(concepto.cantidad)}</td>
-      <td className="p-1 text-right font-mono text-gray-400 border-r border-gray-200">{esDescuento ? '-' : `$${fmt(concepto.total)}`}</td>
+      <td className="p-1 text-right font-mono border-r border-gray-200">
+        {Number(concepto.codigo) === 380
+          ? formatearCantidad(concepto.cantidad).replace('%', '')
+          : formatearCantidad(concepto.cantidad)}
+      </td>
+      <td className="p-1 text-right font-mono text-black border-r border-gray-200">{esDescuento ? '-' : `$${fmt(concepto.total)}`}</td>
       <td className="p-1 text-right font-mono font-medium">{esDescuento ? `$${fmt(concepto.total)}` : '-'}</td>
     </tr>
   )
@@ -308,25 +319,20 @@ export function ReciboImprimible({ empresa, empleado, liquidacion, datos, datosD
                 <span className="block text-[8px] text-gray-500 uppercase font-bold">CUIL</span>
                 <span className="font-bold text-[11px]">{cuilEmpleado}</span>
               </td>
-              {/* Bloque para mostrar ambas fechas de ingreso formateadas */}
-              {datos.fechaIngresoEmpleado && (
-                <td className="p-1.5 border-r border-gray-300 align-top text-[10px]" style={{ width: '28%' }}>
-                  <div className="flex justify-between items-center">
-                    <span className="text-[8px] text-gray-500 uppercase font-bold">Ingreso:</span>
-                    <span className="font-semibold">{fechaIngreso}</span>
-                  </div>
-                  <div className="flex justify-between items-center mt-0.5">
-                    <span className="text-[8px] text-gray-500 uppercase font-bold">Antigüedad:</span>
-                    <span className="font-semibold">{antiguedad} {antiguedad === 1 ? 'año' : 'años'}</span>
-                  </div>
-                </td>
-              )}
-              {!datos.fechaIngresoEmpleado && (
-                <td className="p-1.5 border-r border-gray-300 align-top" style={{ width: '28%' }}>
+              <td className="p-1.5 border-r border-gray-300 align-top text-[10px]" style={{ width: '28%' }}>
+                <div>
+                  <span className="block text-[8px] text-gray-500 uppercase font-bold">Fecha de Ingreso</span>
+                  <span className="font-semibold">{fechaIngreso}</span>
+                </div>
+                <div className="mt-0.5">
+                  <span className="block text-[8px] text-gray-500 uppercase font-bold">Fecha de Ingreso Reconocida</span>
+                  <span className="block font-semibold">{fechaIngresoReconocida}</span>
+                </div>
+                <div className="mt-0.5">
                   <span className="block text-[8px] text-gray-500 uppercase font-bold">Antigüedad</span>
-                  <span className="font-semibold text-[10px] text-gray-500">Fecha no disponible</span>
-                </td>
-              )}
+                  <span className="block font-semibold">{antiguedad} {antiguedad === 1 ? 'año' : 'años'}</span>
+                </div>
+              </td>
               <td className="p-1.5 align-top" style={{ width: '15%' }}>
                 <span className="block text-[8px] text-gray-500 uppercase font-bold">Legajo</span>
                 <span className="font-bold text-[11px]">{legajo}</span>
@@ -342,8 +348,8 @@ export function ReciboImprimible({ empresa, empleado, liquidacion, datos, datosD
                 <span className="font-semibold">{categoriaEmpleado}</span>
               </td>
               <td className="p-1.5 align-top" style={{ width: '25%' }}>
-                <span className="block text-[8px] text-gray-500 uppercase font-bold">Sueldo Bruto</span>
-                <span className="font-semibold">${fmt(datos.sueldoBruto)}</span>
+                <span className="block text-[8px] text-gray-500 uppercase font-bold">Básico de Convenio</span>
+                <span className="font-semibold">${fmt(basicoConvenio)}</span>
               </td>
             </tr>
             <tr className="bg-gray-50/70">
@@ -381,7 +387,9 @@ export function ReciboImprimible({ empresa, empleado, liquidacion, datos, datosD
               <th className="p-1 text-right" style={{ width: '15%' }}>Base</th>
               <th className="p-1 text-right" style={{ width: '20%' }}>Monto</th>
             </tr>
-            {datos.contribucionesEmpleador.slice().sort((a, b) => Number(a.codigo) - Number(b.codigo)).map((concepto, indice) => (
+            {datos.contribucionesEmpleador
+              .filter((concepto) => debeIncluirConceptoOpcional(concepto.codigo, concepto.descripcion, opcionesConceptos))
+              .slice().sort((a, b) => Number(a.codigo) - Number(b.codigo)).map((concepto, indice) => (
               <tr key={`contribucion-empleador-${concepto.codigo}-${indice}`} className="border-b border-gray-200">
                 <td className="p-1">{concepto.descripcion}</td>
                 <td className="p-1 text-right font-mono">{formatearCantidad(concepto.cantidad)}</td>
@@ -461,8 +469,8 @@ export function ReciboImprimible({ empresa, empleado, liquidacion, datos, datosD
               <span className="font-bold">${fmt(datos.totalDescuentos)}</span>
             </td>
             <td className="p-1.5" style={{ width: '25%' }}>
-              <span className="block text-[8px] text-gray-500 uppercase font-bold">Sueldo Bruto</span>
-              <span className="font-bold">${fmt(datos.sueldoBruto)}</span>
+              <span className="block text-[8px] text-gray-500 uppercase font-bold">Básico de Convenio</span>
+              <span className="font-bold">${fmt(basicoConvenio)}</span>
             </td>
           </tr>
         </tbody>
@@ -471,8 +479,8 @@ export function ReciboImprimible({ empresa, empleado, liquidacion, datos, datosD
       <div className="border border-black p-2 mb-2 bg-gray-50 text-[10px]">
         Son: <span className="font-bold">{letrasFormateadas}</span>
         <div className="mt-1.5 pt-1.5 border-t border-gray-300 flex flex-wrap gap-x-6 gap-y-1">
-          <span><span className="font-bold">Fecha de Pago:</span> {datosDeposito?.fechaPagoSueldo || '-'}</span>
-          <span><span className="font-bold">Lugar de Pago:</span> {datosDeposito?.bancoPagoSueldo || '-'}</span>
+          <span><span className="font-bold">Fecha de Pago:</span> {datos.fechaPago || datosDeposito?.fechaPagoSueldo || '-'}</span>
+          <span><span className="font-bold">Lugar de Pago:</span> {datos.lugarPago || datosDeposito?.bancoPagoSueldo || '-'}</span>
         </div>
       </div>
 
@@ -496,14 +504,18 @@ export function ReciboImprimible({ empresa, empleado, liquidacion, datos, datosD
                   <span className="font-bold">INSSJP (PAMI):</span> Total ${fmt(datos.cargasSociales.inssjp.total)}
                   <span className="text-gray-600 ml-2">(Trab: ${fmt(datos.cargasSociales.inssjp.trabajador)} | Empl: ${fmt(datos.cargasSociales.inssjp.empleador)})</span>
                 </div>
+                {opcionesConceptos.incluirArt && (
+                  <div>
+                    <span className="font-bold">ART:</span> Total ${fmt(datos.cargasSociales.art.total)}
+                  </div>
+                )}
+                {opcionesConceptos.incluirScvo && (
+                  <div>
+                    <span className="font-bold">SCVO:</span> Total ${fmt(datos.cargasSociales.scvo.total)}
+                  </div>
+                )}
                 <div>
-                  <span className="font-bold">ART:</span> Total ${fmt(datos.cargasSociales.art.total)}
-                </div>
-                <div>
-                  <span className="font-bold">SCVO:</span> Total ${fmt(datos.cargasSociales.scvo.total)}
-                </div>
-                <div>
-                  <span className="font-bold">SINDICATO CUOTA 2%:</span> Total ${fmt(cuotaSindicato)}
+                  <span className="font-bold">{datos.etiquetaCuotaSindicato.toUpperCase()}:</span> Total ${fmt(cuotaSindicato)}
                 </div>
               </td>
               <td className="text-center align-middle border-l border-gray-300 pl-2 py-1" style={{ width: '35%' }}>

@@ -35,7 +35,8 @@
     margin: 0 auto !important;
     width: 100% !important;
     max-width: 100% !important;
-    zoom: 0.82;
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 
   #area-recibo table,
