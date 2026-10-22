@@ -43,6 +43,9 @@ export interface OpcionesConceptosRecibo {
   valorSeguroCCT: number
   incluirSeguroAsimra: boolean
   valorSeguroAsimra: number
+  incluirSIPA: boolean
+  incluirObraSocialPatronal: boolean
+  tipoLiquidacion?: string
   periodo?: string
   fechaPagoManual?: string
   bancosPorCodigo?: Record<string, string>
@@ -219,26 +222,26 @@ export const obtenerFechaEmpleadoFlexible = (empleado: any, tipo: 'ingreso' | 'r
 const obtenerCuotaSindical = (legajo: string, codigo: number) => {
   const numeroLegajo = Number(legajo)
   if (codigo === 7003 || [8, 11, 24, 60].includes(numeroLegajo)) {
-    return { descripcion: 'ASIMRA 3%', porcentaje: 0.03 }
+    return { descripcion: 'ASIMRA' }
   }
   if ([70, 74].includes(numeroLegajo)) {
-    return { descripcion: 'Aporte Solidario 2%', porcentaje: 0.02 }
+    return { descripcion: 'Aporte Solidario' }
   }
-  return { descripcion: 'Sindicato 2.5%', porcentaje: 0.025 }
+  return { descripcion: 'Sindicato' }
 }
 
 const descripcionDescuentoNormalizada = (codigo: number, descripcion: string, legajo: string): string => {
-  if ([5001, 5003].includes(codigo)) return 'Jubilación 11%'
-  if ([5005, 5006].includes(codigo)) return 'Ley 19032 3%'
+  if ([5001, 5003].includes(codigo)) return 'Jubilación'
+  if ([5005, 5006].includes(codigo)) return 'Ley 19032'
   if (codigo === 5007) return 'Ley 23660 Fam Adic'
-  if ([5020, 5022].includes(codigo)) return 'Obra Social 3%'
+  if ([5020, 5022].includes(codigo)) return 'Obra Social'
   if (codigo === 7004) return 'Seguro ASIMRA'
   if (codigo === 5900 || codigo === 7003) return obtenerCuotaSindical(legajo, codigo).descripcion
 
   const texto = descripcion.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase()
-  if (/JUBILACION|SIPA/.test(texto)) return 'Jubilación 11%'
-  if (/19032|INSSJP|PAMI/.test(texto)) return 'Ley 19032 3%'
-  if (/OBRA SOCIAL|ANSSAL/.test(texto)) return 'Obra Social 3%'
+  if (/JUBILACION|SIPA/.test(texto)) return 'Jubilación'
+  if (/19032|INSSJP|PAMI/.test(texto)) return 'Ley 19032'
+  if (/OBRA SOCIAL|ANSSAL/.test(texto)) return 'Obra Social'
   if (/SINDICATO|ASIMRA|APORTE SOLIDARIO/.test(texto)) return obtenerCuotaSindical(legajo, codigo).descripcion
   return descripcion
 }
@@ -278,10 +281,14 @@ export function procesarLiquidacionEmpleado(
   let inssjpTrabajador = 0
   const inssjpEmpleador = 0
   let artEmpleador = 0
-  let cctEmpleador = 0
-  let asimraEmpleador = 0
   let scvoEmpleador = 0
-  let ffepAgregado = false
+  const tipoLiquidacion = String(opcionesConceptos.tipoLiquidacion || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toUpperCase()
+  const esSA = tipoLiquidacion === 'SA' || tipoLiquidacion.trim() === 'SA' || tipoLiquidacion.includes('SIN APORTES')
+  const esLiquidacionSinAportes = esSA
 
   movs.forEach((m) => {
     const codNum = Number(m.CO_CODIGO)
@@ -292,21 +299,30 @@ export function procesarLiquidacionEmpleado(
     const cantidad = Number(m.MV_CANTIDA) || 0
     let descripcion = conceptosMap[codStr] || `Concepto ${codStr}`
 
-    if (codNum === 9910) descripcion = opcionesConceptos.incluirFFEP ? 'Contribución ART + FFEP' : 'Contribución ART'
+    if (codNum === 9910) descripcion = 'Contribución ART'
     if (!conceptosMap[codStr] && codNum === 9911) descripcion = 'Contribución Jubilación / SIPA'
     if (!conceptosMap[codStr] && codNum === 9912) descripcion = 'Contribución Obra Social'
     if (!conceptosMap[codStr] && codNum === 9913) descripcion = 'SCVO'
 
-    if (!debeIncluirConceptoOpcional(codStr, descripcion, opcionesConceptos)) return
+    if (!debeIncluirConceptoOpcional(codStr, descripcion, opcionesConceptos) &&
+      !(esLiquidacionSinAportes && [9910, 9913].includes(codNum))) return
+
+    if (esLiquidacionSinAportes && (
+      codNum === 211 || codNum === 393 ||
+      (codNum >= 5000 && codNum < 5800) ||
+      [5900, 7001, 7002, 7003, 7004, 7015].includes(codNum)
+    )) return
 
     if (codNum === 393) {
-      descuentos.push({
-        codigo: codStr,
-        descripcion: 'Adelantos de Sueldo',
-        cantidad: cantidad || 1,
-        base: Math.abs(base),
-        total: Math.abs(total),
-      })
+      if (total > 0) {
+        descuentos.push({
+          codigo: codStr,
+          descripcion: 'Adelantos de Sueldo',
+          cantidad: cantidad || 1,
+          base: Math.abs(base),
+          total: Math.abs(total),
+        })
+      }
       return
     }
 
@@ -328,11 +344,11 @@ export function procesarLiquidacionEmpleado(
         totalHaberesRem += totalLlegadaTarde
       }
     } else if (codNum === 211) {
-      if (total !== 0) {
+      if (total > 0) {
         descuentos.push({ codigo: codStr, descripcion, cantidad: Math.abs(cantidad), base: Math.abs(base), total: Math.abs(total) })
       }
     } else if (codNum === 5007 || codNum === 7004) {
-      if (total !== 0) {
+      if (total > 0) {
         descuentos.push({
           codigo: codStr,
           descripcion: descripcionDescuentoNormalizada(codNum, descripcion, legajo),
@@ -350,7 +366,7 @@ export function procesarLiquidacionEmpleado(
           totalHaberesRem += total
         }
       }
-    } else if ((codNum >= 5000 && codNum < 5800) || [7001, 7002, 7003, 7015].includes(codNum)) {
+    } else if ((codNum >= 5000 && codNum < 5800) || [5900, 7001, 7002, 7003, 7015].includes(codNum)) {
       if (total > 0) {
         descuentos.push({ codigo: codStr, descripcion: descripcionDescuentoNormalizada(codNum, descripcion, legajo), cantidad, base, total })
 
@@ -359,218 +375,114 @@ export function procesarLiquidacionEmpleado(
         if (codNum === 5007 || codNum === 5020 || codNum === 5022) osTrabajador += total
       }
     } else if (codNum >= 9910 && codNum <= 9999) {
+      if (esLiquidacionSinAportes && [9911, 9912].includes(codNum)) return
+      if (esLiquidacionSinAportes && ![9910, 9913].includes(codNum)) return
+
       const descripcionNormalizada = descripcion.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase()
-      const esSeguroCct = /\bCCT\b|SEGURO.{0,30}CONVENIO COLECTIVO|CONVENIO COLECTIVO.{0,30}SEGURO/.test(descripcionNormalizada)
-      const ffep = codNum === 9910 && opcionesConceptos.incluirFFEP && !ffepAgregado
-        ? Number(opcionesConceptos.valorFFEP) || 0
-        : 0
-      const totalContribucion = esSeguroCct
-        ? Number(opcionesConceptos.valorSeguroCCT) || 0
-        : total + ffep
-      if (codNum !== 9911 && totalContribucion > 0) {
-        contribucionesEmpleador.push({ codigo: codStr, descripcion, cantidad, base, total: totalContribucion })
-        if (ffep > 0) ffepAgregado = true
+      if (total > 0) {
+        const montoFFEP = codNum === 9910 && opcionesConceptos.incluirFFEP
+          ? Math.max(0, Number(opcionesConceptos.valorFFEP) || 0)
+          : 0
+        contribucionesEmpleador.push({
+          codigo: codStr,
+          descripcion: montoFFEP > 0 ? 'Contribución ART + FFEP' : descripcion,
+          cantidad,
+          base,
+          total: total + montoFFEP,
+        })
+        if (codNum === 9911 || /CONTRIBUCION.*(JUBILACION|SIPA)|(JUBILACION|SIPA).*CONTRIBUCION/.test(descripcionNormalizada)) {
+          segSocEmpleador += total
+        }
+        if (codNum === 9912) osEmpleador += total
+        if (codNum === 9910) artEmpleador += total + montoFFEP
+        if (codNum === 9913) scvoEmpleador += total
       }
-      if (codNum !== 9911 && /CONTRIBUCION.*(JUBILACION|SIPA)|(JUBILACION|SIPA).*CONTRIBUCION/.test(descripcionNormalizada)) {
-        segSocEmpleador += total
-      }
-      if (codNum === 9912) osEmpleador += total
-      if (codNum === 9910) artEmpleador += total + ffep
-      if (esSeguroCct) cctEmpleador += totalContribucion
-      if (codNum === 9913) scvoEmpleador += total
     }
   })
 
-  const baseTotalHaberes = Number((totalHaberesRem + totalHaberesNoRem).toFixed(2))
-  const contribucionObraSocial = contribucionesEmpleador.find((concepto) => Number(concepto.codigo) === 9912)
-  if (contribucionObraSocial) {
-    contribucionObraSocial.base = baseTotalHaberes
-    contribucionObraSocial.total = Number((baseTotalHaberes * 0.06).toFixed(2))
-    osEmpleador = contribucionObraSocial.total
-  }
-
-  const contribucionArt = contribucionesEmpleador.find((concepto) => Number(concepto.codigo) === 9910)
-  if (contribucionArt) {
-    const artPura = Number((baseTotalHaberes * 0.0272).toFixed(2))
-    const montoFinalART = opcionesConceptos.incluirFFEP
-      ? Number((artPura + Number(opcionesConceptos.valorFFEP || 0)).toFixed(2))
-      : artPura
-    contribucionArt.base = artPura
-    contribucionArt.total = montoFinalART
-    artEmpleador = montoFinalART
-  }
-
-  if (movs.some((movimiento) => Number(movimiento.CO_CODIGO) === 9911)) {
-    const categoria = [
-      empleadoDBF?.CATEGORIA,
-      empleadoDBF?.Categoria,
-      empleadoDBF?.CATEGORIA_NOMBRE,
-      empleadoDBF?.EM_DESCCAT,
-      empleadoDBF?.EM_CATEGORIA,
-      empleadoDBF?.EM_CATEGOR,
-    ].filter(Boolean).join(' ').toUpperCase()
-    const periodo = String(opcionesConceptos.periodo || '').toUpperCase()
-    const periodoEsQuincenalOVacaciones = ['1°Q', '2°Q', '1ºQ', '2ºQ', 'QUINCENA', 'VACACION']
-      .some((texto) => periodo.includes(texto))
-    const esMensual = movs.some((movimiento) => Number(movimiento.CO_CODIGO) === 201) ||
-      categoria.includes('MENSUAL') ||
-      categoria.includes('ADMINISTRATIVO') ||
-      categoria.includes('SUPERVISOR') ||
-      !periodoEsQuincenalOVacaciones
-    const conceptoVac = movs.find((movimiento) =>
-      Number(movimiento.CO_CODIGO) === 331 && Math.abs(Number(movimiento.MV_TOTALPE || 0)) > 0
-    )
-    const diasVacaciones = Number(conceptoVac?.MV_CANTIDA) > 0
-      ? Number(conceptoVac.MV_CANTIDA)
-      : 0
-    const diasSueldo = movs
-      .filter((movimiento) => [201, 203].includes(Number(movimiento.CO_CODIGO)))
-      .reduce((acumulado, movimiento) => acumulado + (Number(movimiento.MV_CANTIDA) || 0), 0)
-    let detraer = 3501.84
-
-    if (diasVacaciones > 0) {
-      detraer = Number(((7003.68 / 25) * diasVacaciones).toFixed(2))
-    } else if (esMensual) {
-      detraer = diasSueldo > 0 && diasSueldo < 30
-        ? Number(((7003.68 / 30) * diasSueldo).toFixed(2))
-        : 7003.68
-    }
-
-    const base18 = Math.max(0, totalHaberesRem - detraer)
-    const previsional = Number((base18 * 0.1077).toFixed(2))
-    const pami = Number((base18 * 0.0159).toFixed(2))
-    const fne = Number((base18 * 0.0094).toFixed(2))
-    const asigFam = Number((base18 * 0.047).toFixed(2))
-    const totalContribucion18 = previsional + pami + fne + asigFam
-
-    contribucionesEmpleador.push({
-      codigo: '9911',
-      descripcion: conceptosMap['9911'] || 'Contribución Jubilación / SIPA',
-      cantidad: 1,
-      base: base18,
-      total: totalContribucion18,
-    })
-    segSocEmpleador += totalContribucion18
-  }
-
-  const totalHab = totalHaberesRem + totalHaberesNoRem
-  const existeConceptoAsimra = movs.some((movimiento) => Number(movimiento.CO_CODIGO) === 7003)
-  const cuotaSindical = obtenerCuotaSindical(legajo, existeConceptoAsimra ? 7003 : 5900)
-  const esAporteSolidario = [70, 74].includes(Number(legajo))
-  const periodoLiquidacion = String(opcionesConceptos.periodo || '').toUpperCase()
-  const esLiquidacionVacaciones = periodoLiquidacion.includes('VACACION') ||
-    periodoLiquidacion.includes('VACAC') ||
-    movs.some((movimiento) => Number(movimiento.CO_CODIGO) === 331)
-  const movimientoAporteSolidario = esAporteSolidario
-    ? movs.find((movimiento) => Number(movimiento.CO_CODIGO) === 7015)
-    : undefined
-  const baseVacacionesYAntiguedad = movs
-    .filter((movimiento) => [331, 380].includes(Number(movimiento.CO_CODIGO)))
-    .reduce((acumulado, movimiento) =>
-      acumulado + Math.abs(Number(movimiento.MV_TOTALPE || movimiento.MV_VALORPE || 0)), 0)
-  const montoAporteSolidarioVacaciones = baseVacacionesYAntiguedad > 0
-    ? Number((baseVacacionesYAntiguedad * 0.02).toFixed(2))
+  const montoFFEPManual = opcionesConceptos.incluirFFEP &&
+    (esLiquidacionSinAportes || opcionesConceptos.incluirArt)
+    ? Math.max(0, Number(opcionesConceptos.valorFFEP) || 0)
     : 0
-  const cuotaSindicatoExtraida = movimientoAporteSolidario
-    ? esLiquidacionVacaciones && montoAporteSolidarioVacaciones > 0
-      ? montoAporteSolidarioVacaciones
-      : Math.abs(Number(movimientoAporteSolidario.MV_TOTALPE) || 0)
-    : esAporteSolidario
-      ? esLiquidacionVacaciones ? 0 : totalHaberesRem * 0.02
-      : totalHab * cuotaSindical.porcentaje
-  if (opcionesConceptos.incluirSeguroAsimra) {
-    const valorSeguroAsimra = Number(opcionesConceptos.valorSeguroAsimra) || 0
+  const existeART = contribucionesEmpleador.some((concepto) => Number(concepto.codigo) === 9910)
+  if (montoFFEPManual > 0 && !existeART) {
     contribucionesEmpleador.push({
-      codigo: '7004',
-      descripcion: 'Seguro ASIMRA',
+      codigo: '9910',
+      descripcion: 'Contribución ART + FFEP',
       cantidad: 1,
-      base: 1,
-      total: valorSeguroAsimra,
+      base: 0,
+      total: montoFFEPManual,
     })
-    asimraEmpleador = valorSeguroAsimra
+    artEmpleador += montoFFEPManual
   }
 
-  const subtotalContribucionesEmpleador =
-    segSocEmpleador + osEmpleador + inssjpEmpleador + artEmpleador + cctEmpleador + asimraEmpleador + scvoEmpleador
-
-  const codigosRetencionesForzadas = new Set([5001, 5003, 5005, 5006, 5020, 5022, 5900, 7003, 7015])
-  const descuentosNormalizados = descuentos.filter((descuento) => !codigosRetencionesForzadas.has(Number(descuento.codigo)))
-  const agregarRetencionForzada = (codigo: string, descripcion: string, porcentaje: number, base: number) => {
-    if (base <= 0) return
-    descuentosNormalizados.push({ codigo, descripcion, cantidad: porcentaje, base, total: base * porcentaje })
-  }
-
-  agregarRetencionForzada('5001', 'Jubilación 11%', 0.11, totalHaberesRem)
-  agregarRetencionForzada('5005', 'Ley 19032 3%', 0.03, totalHaberesRem)
-  agregarRetencionForzada('5020', 'Obra Social 3%', 0.03, totalHab)
-  if (movimientoAporteSolidario || (esAporteSolidario && esLiquidacionVacaciones && montoAporteSolidarioVacaciones > 0)) {
-    descuentosNormalizados.push({
-      codigo: '7015',
-      descripcion: conceptosMap['7015'] ||
-        movimientoAporteSolidario?.CO_DESCRI ||
-        movimientoAporteSolidario?.CO_DESCRIP ||
-        cuotaSindical.descripcion ||
-        'Aporte Solidario UOM',
-      cantidad: esLiquidacionVacaciones
-        ? cuotaSindical.porcentaje
-        : Number(movimientoAporteSolidario?.MV_CANTIDA) || cuotaSindical.porcentaje,
-      base: esLiquidacionVacaciones && montoAporteSolidarioVacaciones > 0
-        ? baseVacacionesYAntiguedad
-        : esLiquidacionVacaciones
-          ? Math.abs(Number(movimientoAporteSolidario?.MV_VALORPE) || 0)
-          : totalHaberesRem,
-      total: cuotaSindicatoExtraida,
-    })
-  } else if (!esLiquidacionVacaciones) {
-    agregarRetencionForzada(
-      existeConceptoAsimra ? '7003' : '5900',
-      cuotaSindical.descripcion,
-      cuotaSindical.porcentaje,
-      esAporteSolidario ? totalHaberesRem : totalHab,
-    )
-  }
-
-  const esVacacionesAporteSolidario = periodoLiquidacion.includes('VACAC') ||
-    movs.some((movimiento) =>
-      Number(movimiento.CO_CODIGO) === 331 && Number(movimiento.MV_TOTALPE || movimiento.MV_VALORPE || 0) > 0
-    )
-  if (esVacacionesAporteSolidario) {
-    const baseVacacionesYAntiguedad = movs
-      .filter((movimiento) => [331, 380].includes(Number(movimiento.CO_CODIGO)))
-      .reduce((acumulado, movimiento) =>
-        acumulado + Math.abs(Number(movimiento.MV_TOTALPE || movimiento.MV_VALORPE || 0)), 0)
-    const calculoAporteSolidario = baseVacacionesYAntiguedad > 0
-      ? Number((baseVacacionesYAntiguedad * 0.02).toFixed(2))
-      : 0
-    const indiceAporteSolidario = descuentosNormalizados.findIndex(
-      (descuento) => Number(descuento.codigo) === 7015
-    )
-
-    if (indiceAporteSolidario >= 0) {
-      descuentosNormalizados[indiceAporteSolidario].base = baseVacacionesYAntiguedad
-      descuentosNormalizados[indiceAporteSolidario].total = calculoAporteSolidario
-    } else if (calculoAporteSolidario > 0) {
-      descuentosNormalizados.push({
-        codigo: '7015',
-        descripcion: conceptosMap['7015'] || 'APORTE SOLIDARIO UOM',
-        cantidad: cuotaSindical.porcentaje,
-        base: baseVacacionesYAntiguedad,
-        total: calculoAporteSolidario,
+  if (!esLiquidacionSinAportes && opcionesConceptos.incluirCct) {
+    const montoSeguroCCT = Math.max(0, Number(opcionesConceptos.valorSeguroCCT) || 0)
+    if (montoSeguroCCT > 0) {
+      contribucionesEmpleador.push({
+        codigo: '9914',
+        descripcion: 'Seguro de CCT',
+        cantidad: 1,
+        base: 0,
+        total: montoSeguroCCT,
       })
     }
   }
 
-  segSocTrabajador = totalHaberesRem * 0.11
-  inssjpTrabajador = totalHaberesRem * 0.03
-  osTrabajador = totalHab * 0.03
-  const totalDesc = descuentosNormalizados.reduce((suma, descuento) => suma + descuento.total, 0)
-  const basicoConvenio = Number(empleadoDBF?.CATEGORIA_BASICO ?? empleadoDBF?.EM_BASICO ?? empleadoDBF?.EM_SUELDO) || totalHab
+  if (!esLiquidacionSinAportes && opcionesConceptos.incluirSeguroAsimra) {
+    const montoSeguroAsimra = Math.max(0, Number(opcionesConceptos.valorSeguroAsimra) || 0)
+    if (montoSeguroAsimra > 0) {
+      contribucionesEmpleador.push({
+        codigo: '7004',
+        descripcion: 'Seguro ASIMRA',
+        cantidad: 1,
+        base: 0,
+        total: montoSeguroAsimra,
+      })
+    }
+  }
+
+  const contribucionesEmpleadorFinales = contribucionesEmpleador.filter((concepto) => {
+    const codigo = Number(concepto.codigo)
+    if (codigo === 9911 && opcionesConceptos.incluirSIPA === false) return false
+    if (codigo === 9912 && opcionesConceptos.incluirObraSocialPatronal === false) return false
+
+    if (!esSA) return true
+
+    const descripcion = concepto.descripcion.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase()
+    const esConceptoBloqueado = [9911, 9912].includes(codigo) ||
+      descripcion.includes('SIPA') || descripcion.includes('OBRA SOCIAL')
+    return !esConceptoBloqueado && [9910, 9913].includes(codigo)
+  })
+
+  const totalHab = totalHaberesRem + totalHaberesNoRem
+  const existeConceptoAsimra = movs.some((movimiento) => Number(movimiento.CO_CODIGO) === 7003)
+  const cuotaSindical = obtenerCuotaSindical(legajo, existeConceptoAsimra ? 7003 : 5900)
+  const cuotaSindicatoExtraida = descuentos
+    .filter((descuento) => [5900, 7003, 7015].includes(Number(descuento.codigo)))
+    .reduce((total, descuento) => total + descuento.total, 0)
+
+  const subtotalContribucionesEmpleador = contribucionesEmpleadorFinales
+    .filter((concepto) => Number(concepto.total) > 0)
+    .reduce((subtotal, concepto) => subtotal + concepto.total, 0)
+  const totalDesc = descuentos.reduce((suma, descuento) => suma + descuento.total, 0)
+  const movimientoSueldoBasico = [4901, 4904]
+    .map((codigo) => movs.find((movimiento) =>
+      Number(movimiento.CO_CODIGO) === codigo &&
+      (Number(movimiento.MV_TOTALPE) > 0 || Number(movimiento.MV_VALORPE) > 0)
+    ))
+    .find(Boolean)
+  const totalSueldoBasico = Number(movimientoSueldoBasico?.MV_TOTALPE) || 0
+  const sueldoBasicoDesdeMovimiento = totalSueldoBasico > 0
+    ? totalSueldoBasico
+    : Number(movimientoSueldoBasico?.MV_VALORPE) || 0
+  const basicoConvenio = sueldoBasicoDesdeMovimiento
 
   return {
     fechaPago,
     lugarPago,
     haberes: haberes.sort((a, b) => Number(a.codigo) - Number(b.codigo)),
-    descuentos: descuentosNormalizados.sort((a, b) => Number(a.codigo) - Number(b.codigo)),
+    descuentos: descuentos.sort((a, b) => Number(a.codigo) - Number(b.codigo)),
     totalHaberesRemunerativos: totalHaberesRem,
     totalHaberesNoRemunerativos: totalHaberesNoRem,
     totalHaberes: totalHab,
@@ -583,7 +495,7 @@ export function procesarLiquidacionEmpleado(
     fechaIngresoReconocidaEmpleado: formatearFechaVisual(fechaIngresoReconocida),
     subtotalContribucionesEmpleador,
     costoTotalEmpleador: totalHab + subtotalContribucionesEmpleador,
-    contribucionesEmpleador,
+    contribucionesEmpleador: contribucionesEmpleadorFinales,
     cuotaSindicato: cuotaSindicatoExtraida,
     cargasSociales: {
       seguridadSocial: { trabajador: segSocTrabajador, empleador: segSocEmpleador, total: segSocTrabajador + segSocEmpleador },

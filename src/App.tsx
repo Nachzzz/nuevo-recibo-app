@@ -35,11 +35,13 @@ export default function App() {
   const [incluirScvo, setIncluirScvo] = useState<boolean>(true)
   const [incluirCct, setIncluirCct] = useState<boolean>(true)
   const [incluirArt, setIncluirArt] = useState<boolean>(true)
-  const [incluirFFEP, setIncluirFFEP] = useState<boolean>(false)
-  const [valorFFEP, setValorFFEP] = useState<string>('1935')
+  const [incluirSIPA, setIncluirSIPA] = useState<boolean>(true)
+  const [incluirObraSocialPatronal, setIncluirObraSocialPatronal] = useState<boolean>(true)
   const [valorSeguroCCT, setValorSeguroCCT] = useState<string>('8045.65')
   const [incluirSeguroAsimra, setIncluirSeguroAsimra] = useState<boolean>(false)
-  const [valorSeguroAsimra, setValorSeguroAsimra] = useState<number>(8648)
+  const [valorSeguroAsimra, setValorSeguroAsimra] = useState<string>('8648')
+  const [incluirFFEP, setIncluirFFEP] = useState<boolean>(false)
+  const [valorFFEP, setValorFFEP] = useState<string>('1935')
   const [fechaPagoManual, setFechaPagoManual] = useState<string>('')
 
   // Estados para el Modal del CUIT (Solución al prompt de Electron)
@@ -285,11 +287,14 @@ export default function App() {
           incluirScvo,
           incluirCct,
           incluirArt,
+          incluirSIPA,
+          incluirObraSocialPatronal,
           incluirFFEP,
           valorFFEP: Number(valorFFEP) || 0,
-          valorSeguroCCT: Number(valorSeguroCCT) || 0,
           incluirSeguroAsimra,
-          valorSeguroAsimra,
+          valorSeguroAsimra: Number(valorSeguroAsimra) || 0,
+          valorSeguroCCT: Number(valorSeguroCCT) || 0,
+          tipoLiquidacion: liquidacionLocal?.IN_ABREVIA,
           periodo: [liquidacionLocal?.IN_DESCRIP, periodoPagado, liquidacionLocal?.IN_ABREVIA].filter(Boolean).join(' '),
           fechaPagoManual,
         },
@@ -364,11 +369,14 @@ const opcionesConceptos = {
   incluirScvo,
   incluirCct,
   incluirArt,
+  incluirSIPA,
+  incluirObraSocialPatronal,
   incluirFFEP,
   valorFFEP: Number(valorFFEP) || 0,
-  valorSeguroCCT: Number(valorSeguroCCT) || 0,
   incluirSeguroAsimra,
-  valorSeguroAsimra,
+  valorSeguroAsimra: Number(valorSeguroAsimra) || 0,
+  valorSeguroCCT: Number(valorSeguroCCT) || 0,
+  tipoLiquidacion: liquidacionActual?.IN_ABREVIA,
   periodo: [liquidacionActual?.IN_DESCRIP, periodoPagado, liquidacionActual?.IN_ABREVIA].filter(Boolean).join(' '),
   fechaPagoManual,
   bancosPorCodigo,
@@ -609,7 +617,7 @@ const datosRecibo = legajoSeleccionado && movimientos.length > 0
                     min="0"
                     step="0.01"
                     value={valorSeguroAsimra}
-                    onChange={(e) => setValorSeguroAsimra(Number(e.target.value))}
+                    onChange={(e) => setValorSeguroAsimra(e.target.value)}
                     disabled={!!procesandoLote || !incluirSeguroAsimra}
                     aria-label="Valor del Seguro ASIMRA"
                     className="w-28 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-right text-slate-200 disabled:opacity-50"
@@ -624,6 +632,26 @@ const datosRecibo = legajoSeleccionado && movimientos.length > 0
                     className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-500"
                   />
                   Incluir ART
+                </label>
+                <label className="flex items-center gap-2 text-[11px] text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={incluirSIPA}
+                    onChange={(e) => setIncluirSIPA(e.target.checked)}
+                    disabled={!!procesandoLote}
+                    className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-500"
+                  />
+                  Incluir Contribución SIPA (18%)
+                </label>
+                <label className="flex items-center gap-2 text-[11px] text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={incluirObraSocialPatronal}
+                    onChange={(e) => setIncluirObraSocialPatronal(e.target.checked)}
+                    disabled={!!procesandoLote}
+                    className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-500"
+                  />
+                  Incluir Contrib. Obra Social (6%)
                 </label>
                 <label className="flex items-center gap-2 text-[11px] text-slate-300">
                   <input

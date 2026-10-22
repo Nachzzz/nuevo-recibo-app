@@ -198,6 +198,12 @@ function GraficoCargasSVG({ sueldoNeto, seguridadSocialEmpleador, costoSindical,
 // -----------------------------------------------------------
 
 export function ReciboImprimible({ empresa, empleado, liquidacion, datos, datosDeposito, mostrarCodigo = true, opcionesConceptos }: Props) {
+  const tipoLiquidacion = String(liquidacion?.IN_ABREVIA || liquidacion?.IN_DESCRIP || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toUpperCase()
+  const esSA = tipoLiquidacion === 'SA' || tipoLiquidacion.trim() === 'SA' || tipoLiquidacion.includes('SIN APORTES')
   const nombreEmpresa = String(empresa?.EM_NOMBRE || '').trim()
   const cuitEmpresa = detectarCuitEmpresa(empresa)
   const { direccion, cp, partido, provincia } = obtenerDomicilioFiscalEmpresa(empresa)
@@ -213,6 +219,10 @@ export function ReciboImprimible({ empresa, empleado, liquidacion, datos, datosD
     /(CATEG|CALIFIC)/i.test(clave) && valor !== undefined && valor !== null && String(valor).trim() !== ''
   )?.[1]
   const categoriaEmpleado = String(categoriaDinamica ?? '').trim() || 'S/D'
+  const categoriaNormalizada = categoriaEmpleado.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase()
+  const etiquetaSueldoBasico = esSA || categoriaNormalizada.includes('GERENTE')
+    ? 'Sueldo Básico'
+    : 'Básico de Convenio'
   if (import.meta.env.DEV) {
     console.debug('[RECIBO] Diagnóstico completo de categoría:', { empleado, campoCategoria: claveCategoria || 'propiedad dinámica', categoria: categoriaEmpleado })
   }
@@ -225,7 +235,7 @@ export function ReciboImprimible({ empresa, empleado, liquidacion, datos, datosD
   const letrasFormateadas = letras.charAt(0).toUpperCase() + letras.slice(1)
 
   const sueldoNeto = datos.netoAPercibir
-  const basicoConvenio = datos.basicoConvenio > 0 ? datos.basicoConvenio : datos.sueldoBruto
+  const basicoConvenio = datos.basicoConvenio
   const seguridadSocialEmpleador = datos.cargasSociales.seguridadSocial.empleador
   const costoSindical = datos.cuotaSindicato
   const obraSocial = datos.cargasSociales.obraSocial.total
@@ -348,7 +358,7 @@ export function ReciboImprimible({ empresa, empleado, liquidacion, datos, datosD
                 <span className="font-semibold">{categoriaEmpleado}</span>
               </td>
               <td className="p-1.5 align-top" style={{ width: '25%' }}>
-                <span className="block text-[8px] text-gray-500 uppercase font-bold">Básico de Convenio</span>
+                <span className="block text-[8px] text-gray-500 uppercase font-bold">{etiquetaSueldoBasico}</span>
                 <span className="font-semibold">${fmt(basicoConvenio)}</span>
               </td>
             </tr>
@@ -388,7 +398,12 @@ export function ReciboImprimible({ empresa, empleado, liquidacion, datos, datosD
               <th className="p-1 text-right" style={{ width: '20%' }}>Monto</th>
             </tr>
             {datos.contribucionesEmpleador
-              .filter((concepto) => debeIncluirConceptoOpcional(concepto.codigo, concepto.descripcion, opcionesConceptos))
+              .filter((concepto) => Number(concepto.total) > 0)
+              .filter((concepto) => esSA
+                ? ![9911, 9912].includes(Number(concepto.codigo)) &&
+                  !/SIPA|OBRA SOCIAL/.test(concepto.descripcion.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase()) &&
+                  [9910, 9913].includes(Number(concepto.codigo))
+                : debeIncluirConceptoOpcional(concepto.codigo, concepto.descripcion, opcionesConceptos))
               .slice().sort((a, b) => Number(a.codigo) - Number(b.codigo)).map((concepto, indice) => (
               <tr key={`contribucion-empleador-${concepto.codigo}-${indice}`} className="border-b border-gray-200">
                 <td className="p-1">{concepto.descripcion}</td>
@@ -469,7 +484,7 @@ export function ReciboImprimible({ empresa, empleado, liquidacion, datos, datosD
               <span className="font-bold">${fmt(datos.totalDescuentos)}</span>
             </td>
             <td className="p-1.5" style={{ width: '25%' }}>
-              <span className="block text-[8px] text-gray-500 uppercase font-bold">Básico de Convenio</span>
+              <span className="block text-[8px] text-gray-500 uppercase font-bold">{etiquetaSueldoBasico}</span>
               <span className="font-bold">${fmt(basicoConvenio)}</span>
             </td>
           </tr>
