@@ -6,7 +6,8 @@
 "scripts": {
     "predev": "esbuild electron/main.ts --bundle --platform=node --target=node16 --format=cjs --outfile=dist-electron/main.cjs --external:electron && esbuild electron/preload.ts --bundle --platform=node --target=node16 --format=cjs --outfile=dist-electron/preload.cjs --external:electron",
     "dev": "vite",
-    "build": "tsc && vite build && esbuild electron/main.ts --bundle --platform=node --target=node16 --format=cjs --outfile=dist-electron/main.cjs --external:electron && esbuild electron/preload.ts --bundle --platform=node --target=node16 --format=cjs --outfile=dist-electron/preload.cjs --external:electron && electron-builder --win nsis portable",
+    "test": "esbuild tests/regresion.test.ts --bundle --platform=node --target=node18 --format=cjs --outfile=.test-build/regresion.test.cjs --log-level=warning && node --test .test-build/regresion.test.cjs",
+    "build": "npm test && tsc && vite build && esbuild electron/main.ts --bundle --platform=node --target=node16 --format=cjs --outfile=dist-electron/main.cjs --external:electron && esbuild electron/preload.ts --bundle --platform=node --target=node16 --format=cjs --outfile=dist-electron/preload.cjs --external:electron && electron-builder --win nsis portable",
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
     "preview": "vite preview"
   },

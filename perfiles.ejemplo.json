@@ -1,0 +1,26 @@
+{
+  "perfiles": [
+    {
+      "id": "empresa-ejemplo",
+      "nombre": "Empresa de ejemplo",
+      "cuits": ["30-00000000-0"],
+      "legajosAsimra": [],
+      "legajosAporteSolidario": [],
+      "noRemunerativos": {
+        "rangos": [[2200, 2299], [500, 599]],
+        "codigos": [512, 514]
+      },
+      "etiquetasDescuentos": {
+        "7050": "Sindicato 2%"
+      },
+      "valoresPorDefecto": {
+        "incluirSeguroCCT": true,
+        "valorSeguroCCT": 8045.65,
+        "incluirSeguroAsimra": false,
+        "valorSeguroAsimra": 8648,
+        "incluirFFEP": false,
+        "valorFFEP": 1935
+      }
+    }
+  ]
+}

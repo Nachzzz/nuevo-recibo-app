@@ -1,0 +1,9 @@
+{
+  "nombre": "Empresa de ejemplo - Liquidacion verificada",
+  "carpeta": "C:\\Program Files (x86)\\Worky\\NOMBRE EMPRESA",
+  "idLiquidacion": 1,
+  "netosEsperados": {
+    "1": 100000.00
+  },
+  "toleranciaNeto": 0.02
+}

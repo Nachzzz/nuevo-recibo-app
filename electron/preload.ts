@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('api', {
   cargarDatosEmpresa: (ruta: string) => ipcRenderer.invoke('empresa:cargarDatos', ruta),
   obtenerMovimientos: (params: { rutaCarpeta: string; idLiquidacion: number }) =>
     ipcRenderer.invoke('empresa:obtenerMovimientos', params),
+  obtenerPerfiles: () => ipcRenderer.invoke('perfiles:obtener'),
   guardarPdf: (nombreSugerido: string) => ipcRenderer.invoke('recibo:guardarPdf', nombreSugerido),
   
   // NUEVAS FUNCIONES PARA LOTE

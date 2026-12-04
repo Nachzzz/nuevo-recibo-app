@@ -253,11 +253,11 @@ export function ReciboImprimible({ empresa, empleado, liquidacion, datos, datosD
 
   const haberesRemunerativos = datos.haberes.filter((concepto) => {
     const codigo = Number(concepto.codigo)
-    return !esConceptoNoRemunerativo(codigo, concepto.descripcion)
+    return !esConceptoNoRemunerativo(codigo, concepto.descripcion, undefined, opcionesConceptos.perfil)
   })
   const haberesNoRemunerativos = datos.haberes.filter((concepto) => {
     const codigo = Number(concepto.codigo)
-    return esConceptoNoRemunerativo(codigo, concepto.descripcion)
+    return esConceptoNoRemunerativo(codigo, concepto.descripcion, undefined, opcionesConceptos.perfil)
   })
 
   const renderFilaConcepto = (concepto: typeof datos.haberes[number], indice: number, esDescuento = false) => (

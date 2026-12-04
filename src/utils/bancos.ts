@@ -28,3 +28,25 @@ export const BANCOS_CATALOGO: BancoOpcion[] = [
   { valor: 'Banco de Neuquen', etiqueta: 'Banco de Neuquén' },
   { valor: 'Otro', etiqueta: 'Otro' },
 ]
+
+export const normalizarBanco = (b: any): BancoOpcion => {
+  const nombre = String(
+    b.CB_DESCRI || b.CB_BANCO || b.CB_DESCRIP || b.CB_NOMBRE || b.BA_DESCRI || b.BA_NOMBRE || b.DESCRI || b.BANCO || ''
+  ).trim()
+  const nroCta = String(b.CB_NUMCTA || b.CB_NROCUE || b.CB_NUMERO || b.CB_CUENTA || '').trim()
+  const codigo = String(b.CB_CODIGO || b.BA_CODIGO || b.BC_CODIGO || '').trim()
+
+  const etiqueta = nombre && nroCta ? `${nombre} (Cta: ${nroCta})` : nombre || `Cuenta #${codigo}`
+  const valor = nombre || etiqueta
+  return { valor, etiqueta, codigo }
+}
+
+export const construirMapaBancos = (bancos: BancoOpcion[]): Record<string, string> =>
+  bancos.reduce((mapa: Record<string, string>, banco: BancoOpcion) => {
+    if (banco.codigo) {
+      mapa[banco.codigo] = banco.valor
+      const codigoNumerico = Number(banco.codigo)
+      if (Number.isFinite(codigoNumerico)) mapa[String(codigoNumerico)] = banco.valor
+    }
+    return mapa
+  }, {})

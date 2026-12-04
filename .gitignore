@@ -41,3 +41,8 @@ release-zaloze/
 *.dbf
 *.cdx
 *.fpt
+
+# Casos de regresión con datos reales de clientes (montos, rutas)
+.test-build/
+tests/casos/*.json
+/perfiles.json

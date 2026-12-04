@@ -19,6 +19,12 @@ interface Window {
       movimientos?: any[]
       error?: string
     }>
+    obtenerPerfiles: () => Promise<{
+      exito: boolean
+      ruta: string | null
+      perfiles: any[]
+      error?: string
+    }>
     guardarPdf: (nombreSugerido: string) => Promise<boolean>
     
     // NUEVAS FUNCIONES PARA LOTE

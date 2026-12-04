@@ -1,8 +1,9 @@
-import { useState, useEffect } from 'react'
-import { formatearFechaVisual as formatearFechaDBFVisual, obtenerBancoEmpleado, procesarLiquidacionEmpleado } from './utils/reciboMapper'
+import { useState, useEffect, useRef } from 'react'
+import { construirMapaConceptos, formatearFechaVisual as formatearFechaDBFVisual, obtenerBancoEmpleado, procesarLiquidacionEmpleado } from './utils/reciboMapper'
 import { ReciboImprimible, DatosDepositoSocial } from './components/ReciboImprimible'
 import { generarArchivoARCA, descargarTxtLSD, ReciboArca } from '../src/utils/arcaExporter'
-import { BANCOS_CATALOGO, BancoOpcion } from './utils/bancos'
+import { BANCOS_CATALOGO, BancoOpcion, construirMapaBancos, normalizarBanco } from './utils/bancos'
+import { PERFIL_BASE, PerfilEmpresa, obtenerCuitEmpresa, resolverPerfil, validarPerfiles } from './utils/perfiles'
 
 export default function App() {
   const [rutaCarpeta, setRutaCarpeta] = useState<string>('')
@@ -40,6 +41,47 @@ export default function App() {
   const [incluirFFEP, setIncluirFFEP] = useState<boolean>(false)
   const [valorFFEP, setValorFFEP] = useState<string>('1935')
   const [fechaPagoManual, setFechaPagoManual] = useState<string>('')
+  const [perfilActivo, setPerfilActivo] = useState<PerfilEmpresa>(PERFIL_BASE)
+  const perfilIdAplicado = useRef<string>(PERFIL_BASE.id)
+
+  const aplicarValoresPorDefecto = (perfil: PerfilEmpresa) => {
+    const v = perfil.valoresPorDefecto
+    setIncluirScvo(v.incluirScvo)
+    setIncluirSeguroCCT(v.incluirSeguroCCT)
+    setValorSeguroCCT(v.valorSeguroCCT)
+    setIncluirArt(v.incluirArt)
+    setIncluirSIPA(v.incluirSIPA)
+    setIncluirObraSocialPatronal(v.incluirObraSocialPatronal)
+    setIncluirSeguroAsimra(v.incluirSeguroAsimra)
+    setValorSeguroAsimra(String(v.valorSeguroAsimra))
+    setIncluirFFEP(v.incluirFFEP)
+    setValorFFEP(String(v.valorFFEP))
+  }
+
+  const cargarPerfilEmpresa = async (empresaData: any) => {
+    let perfiles: any[] = []
+    try {
+      const res = await window.api.obtenerPerfiles()
+      if (!res.exito) {
+        alert(`No se pudo leer el archivo de perfiles (${res.ruta}): ${res.error}\nSe usarán las reglas generales.`)
+      } else {
+        const errores = validarPerfiles(res.perfiles)
+        if (errores.length > 0) {
+          alert(`El archivo de perfiles (${res.ruta}) tiene errores:\n- ${errores.join('\n- ')}\nSe usarán las reglas generales.`)
+        } else {
+          perfiles = res.perfiles
+        }
+      }
+    } catch (error: any) {
+      alert('Error al leer los perfiles: ' + error.message)
+    }
+    const perfil = resolverPerfil(obtenerCuitEmpresa(empresaData), perfiles)
+    if (perfilIdAplicado.current !== perfil.id) {
+      aplicarValoresPorDefecto(perfil)
+      perfilIdAplicado.current = perfil.id
+    }
+    setPerfilActivo(perfil)
+  }
 
   // Estados para el Modal del CUIT (Solución al prompt de Electron)
   const [mostrarModalCuit, setMostrarModalCuit] = useState<boolean>(false)
@@ -51,18 +93,6 @@ export default function App() {
       cargarEmpresaDesdeRuta(rutaGuardada)
     }
   }, [])
-
-  const normalizarBanco = (b: any): BancoOpcion => {
-    const nombre = String(
-      b.CB_DESCRI || b.CB_BANCO || b.CB_DESCRIP || b.CB_NOMBRE || b.BA_DESCRI || b.BA_NOMBRE || b.DESCRI || b.BANCO || ''
-    ).trim()
-    const nroCta = String(b.CB_NUMCTA || b.CB_NROCUE || b.CB_NUMERO || b.CB_CUENTA || '').trim()
-    const codigo = String(b.CB_CODIGO || b.BA_CODIGO || b.BC_CODIGO || '').trim()
-
-    const etiqueta = nombre && nroCta ? `${nombre} (Cta: ${nroCta})` : nombre || `Cuenta #${codigo}`
-    const valor = nombre || etiqueta
-    return { valor, etiqueta, codigo }
-  }
 
   const cargarEmpresaDesdeRuta = async (ruta: string) => {
     try {
@@ -128,15 +158,9 @@ export default function App() {
         })
 
         const bancosParsed = (res.bancos || []).map(normalizarBanco).filter((b: BancoOpcion) => b.valor.length > 0)
-        const mapaBancos = bancosParsed.reduce((mapa: Record<string, string>, banco: BancoOpcion) => {
-          if (banco.codigo) {
-            mapa[banco.codigo] = banco.valor
-            const codigoNumerico = Number(banco.codigo)
-            if (Number.isFinite(codigoNumerico)) mapa[String(codigoNumerico)] = banco.valor
-          }
-          return mapa
-        }, {})
+        const mapaBancos = construirMapaBancos(bancosParsed)
 
+        await cargarPerfilEmpresa(empresaData)
         setEmpresa(empresaData)
         setLiquidaciones(liquidacionesOrdenadas)
         setEmpleados(empleadosOrdenados)
@@ -157,15 +181,7 @@ export default function App() {
         setBancoPagoHaberes('')
 
         if (res.conceptos && res.conceptos.length > 0) {
-          const map: Record<string, string> = {}
-          res.conceptos.forEach((c: any) => {
-            const codigoRaw = c.CO_CODIGO ?? c.CODIGO ?? c.CO_NUMERO
-            const descRaw = c.CO_DESCRI ?? c.CO_DESCRIP ?? c.DESCRIP ?? c.CO_NOMBRE
-            if (codigoRaw !== undefined && descRaw !== undefined) {
-              map[String(Number(codigoRaw))] = String(descRaw).trim()
-            }
-          })
-          setConceptosMap(map)
+          setConceptosMap(construirMapaConceptos(res.conceptos))
         }
       } else {
         alert('No se pudieron leer los datos. Si la ruta cambió, seleccione la carpeta nuevamente.')
@@ -290,6 +306,7 @@ export default function App() {
           valorSeguroAsimra: Number(valorSeguroAsimra) || 0,
           valorSeguroCCT,
           tipoLiquidacion: liquidacionLocal?.IN_ABREVIA,
+          perfil: perfilActivo,
           periodo: [liquidacionLocal?.IN_DESCRIP, periodoPagado, liquidacionLocal?.IN_ABREVIA].filter(Boolean).join(' '),
           fechaPagoManual,
         },
@@ -404,6 +421,7 @@ const opcionesConceptos = {
   bancosPorCodigo,
   bancoPagoHaberes: bancoPagoHaberesValor,
   bancoPagoAportes: bancoPagoAportesValor,
+  perfil: perfilActivo,
 }
 
 const datosRecibo = legajoSeleccionado && movimientos.length > 0
@@ -480,7 +498,7 @@ const datosRecibo = legajoSeleccionado && movimientos.length > 0
           <div>
             <h1 className="text-xl font-bold text-sky-400">Generador de Recibos</h1>
             <p className="text-xs text-slate-400 truncate max-w-xl">
-              {empresa ? `${String(empresa.EM_NOMBRE || '').trim()} | CUIT: ${cuitEmpresaVisual} | Ruta: ${rutaCarpeta}` : 'Desarrollado por LineUp Soluciones'}
+              {empresa ? `${String(empresa.EM_NOMBRE || '').trim()} | CUIT: ${cuitEmpresaVisual} | Perfil: ${perfilActivo.nombre} | Ruta: ${rutaCarpeta}` : 'Desarrollado por LineUp Soluciones'}
             </p>
           </div>
         </div>

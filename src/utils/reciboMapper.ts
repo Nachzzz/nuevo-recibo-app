@@ -1,3 +1,5 @@
+import { PERFIL_BASE, PerfilEmpresa } from './perfiles'
+
 export interface ConceptoRecibo {
   codigo: string
   descripcion: string
@@ -52,6 +54,19 @@ export interface OpcionesConceptosRecibo {
   bancosPorCodigo?: Record<string, string>
   bancoPagoHaberes?: string
   bancoPagoAportes?: string
+  perfil?: PerfilEmpresa
+}
+
+export const construirMapaConceptos = (conceptos: any[]): Record<string, string> => {
+  const map: Record<string, string> = {}
+  conceptos.forEach((c: any) => {
+    const codigoRaw = c.CO_CODIGO ?? c.CODIGO ?? c.CO_NUMERO
+    const descRaw = c.CO_DESCRI ?? c.CO_DESCRIP ?? c.DESCRIP ?? c.CO_NOMBRE
+    if (codigoRaw !== undefined && descRaw !== undefined) {
+      map[String(Number(codigoRaw))] = String(descRaw).trim()
+    }
+  })
+  return map
 }
 
 export const debeIncluirConceptoOpcional = (
@@ -79,6 +94,7 @@ export const esConceptoNoRemunerativo = (
   codigo: number,
   descripcion = '',
   movimiento?: Record<string, any>,
+  perfil: PerfilEmpresa = PERFIL_BASE,
 ): boolean => {
   const texto = descripcion.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase()
   const tieneMarcaNoRemunerativa = /NO.?REMUNERATIV|NO REM\b/.test(texto) ||
@@ -86,9 +102,8 @@ export const esConceptoNoRemunerativo = (
       /(TIPO|REMUN)/i.test(clave) && /NO.?REMUN|^N$|^0$|^FALSE$/i.test(String(valor ?? '').trim())
     )
 
-  return (codigo >= 2200 && codigo <= 2299) ||
-    (codigo >= 500 && codigo <= 599) ||
-    [512, 514].includes(codigo) ||
+  return perfil.noRemunerativos.rangos.some(([desde, hasta]) => codigo >= desde && codigo <= hasta) ||
+    perfil.noRemunerativos.codigos.includes(codigo) ||
     tieneMarcaNoRemunerativa
 }
 
@@ -226,32 +241,28 @@ export const obtenerFechaEmpleadoFlexible = (empleado: any, tipo: 'ingreso' | 'r
   return ''
 }
 
-const obtenerCuotaSindical = (legajo: string, codigo: number) => {
+const obtenerCuotaSindical = (legajo: string, codigo: number, perfil: PerfilEmpresa) => {
   const numeroLegajo = Number(legajo)
-  if (codigo === 7003 || [8, 11, 24, 60].includes(numeroLegajo)) {
+  if (codigo === 7003 || perfil.legajosAsimra.includes(numeroLegajo)) {
     return { descripcion: 'ASIMRA' }
   }
-  if ([70, 74].includes(numeroLegajo)) {
+  if (perfil.legajosAporteSolidario.includes(numeroLegajo)) {
     return { descripcion: 'Aporte Solidario' }
   }
   return { descripcion: 'Sindicato' }
 }
 
-const descripcionDescuentoNormalizada = (codigo: number, descripcion: string, legajo: string): string => {
-  if (codigo === 7050) return 'Sindicato 2%'
+const descripcionDescuentoNormalizada = (codigo: number, descripcion: string, legajo: string, perfil: PerfilEmpresa): string => {
+  const etiquetaPerfil = perfil.etiquetasDescuentos[String(codigo)]
+  if (etiquetaPerfil) return etiquetaPerfil
   if ([7000, 7015].includes(codigo)) return descripcion
-  if ([5001, 5003].includes(codigo)) return 'Jubilación'
-  if ([5005, 5006].includes(codigo)) return 'Ley 19032'
-  if (codigo === 5007) return 'Ley 23660 Fam Adic'
-  if ([5020, 5022].includes(codigo)) return 'Obra Social'
-  if (codigo === 7004) return 'Seguro ASIMRA'
-  if (codigo === 5900 || codigo === 7003) return obtenerCuotaSindical(legajo, codigo).descripcion
+  if (codigo === 5900 || codigo === 7003) return obtenerCuotaSindical(legajo, codigo, perfil).descripcion
 
   const texto = descripcion.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase()
   if (/JUBILACION|SIPA/.test(texto)) return 'Jubilación'
   if (/19032|INSSJP|PAMI/.test(texto)) return 'Ley 19032'
   if (/OBRA SOCIAL|ANSSAL/.test(texto)) return 'Obra Social'
-  if (/SINDICATO|ASIMRA|APORTE SOLIDARIO/.test(texto)) return obtenerCuotaSindical(legajo, codigo).descripcion
+  if (/SINDICATO|ASIMRA|APORTE SOLIDARIO/.test(texto)) return obtenerCuotaSindical(legajo, codigo, perfil).descripcion
   return descripcion
 }
 
@@ -263,6 +274,7 @@ export function procesarLiquidacionEmpleado(
   fechaLiquidacion: any,
   opcionesConceptos: Partial<OpcionesConceptosRecibo> = {},
 ): DatosReciboProcesados {
+  const perfil = opcionesConceptos.perfil ?? PERFIL_BASE
   const fechaIngreso = obtenerFechaEmpleadoFlexible(empleadoDBF, 'ingreso')
   const fechaIngresoReconocida = obtenerFechaEmpleadoFlexible(empleadoDBF, 'reconocida') || fechaIngreso
   const fechaPagoDBF = formatearFechaVisual(fechaLiquidacion)
@@ -368,7 +380,7 @@ export function procesarLiquidacionEmpleado(
       if (total > 0) {
         descuentos.push({
           codigo: codStr,
-          descripcion: descripcionDescuentoNormalizada(codNum, descripcion, legajo),
+          descripcion: descripcionDescuentoNormalizada(codNum, descripcion, legajo, perfil),
           cantidad: Math.abs(cantidad),
           base: Math.abs(base),
           total: Math.abs(total),
@@ -377,7 +389,7 @@ export function procesarLiquidacionEmpleado(
     } else if (codNum >= 1 && codNum < 4000) {
       if (total > 0) {
         haberes.push({ codigo: codStr, descripcion, cantidad, base, total })
-        if (esConceptoNoRemunerativo(codNum, descripcion, m)) {
+        if (esConceptoNoRemunerativo(codNum, descripcion, m, perfil)) {
           totalHaberesNoRem += total
         } else {
           totalHaberesRem += total
@@ -385,7 +397,7 @@ export function procesarLiquidacionEmpleado(
       }
     } else if ((codNum >= 5000 && codNum < 5800) || [5900, 6050, 7000, 7001, 7002, 7003, 7015, 7050].includes(codNum)) {
       if (total > 0) {
-        descuentos.push({ codigo: codStr, descripcion: descripcionDescuentoNormalizada(codNum, descripcion, legajo), cantidad, base, total })
+        descuentos.push({ codigo: codStr, descripcion: descripcionDescuentoNormalizada(codNum, descripcion, legajo, perfil), cantidad, base, total })
 
         if (codNum === 5001 || codNum === 5003) segSocTrabajador += total
         if (codNum === 5005 || codNum === 5006) inssjpTrabajador += total
@@ -485,7 +497,7 @@ export function procesarLiquidacionEmpleado(
   const existeConceptoAsimra = movs.some((movimiento) => Number(movimiento.CO_CODIGO) === 7003)
   const existeConceptoSindicatoDosPorciento = movs.some((movimiento) => Number(movimiento.CO_CODIGO) === 7050)
   const codigoCuotaSindical = existeConceptoAsimra ? 7003 : existeConceptoSindicatoDosPorciento ? 7050 : 5900
-  const cuotaSindical = obtenerCuotaSindical(legajo, codigoCuotaSindical)
+  const cuotaSindical = obtenerCuotaSindical(legajo, codigoCuotaSindical, perfil)
   const cuotaSindicatoExtraida = descuentos
     .filter((descuento) => [5900, 7000, 7003, 7015, 7050].includes(Number(descuento.codigo)))
     .reduce((total, descuento) => total + descuento.total, 0)
