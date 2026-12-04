@@ -1,13 +1,8 @@
 import { useState, useEffect } from 'react'
-import { formatearFechaVisual as formatearFechaDBFVisual, procesarLiquidacionEmpleado } from './utils/reciboMapper'
+import { formatearFechaVisual as formatearFechaDBFVisual, obtenerBancoEmpleado, procesarLiquidacionEmpleado } from './utils/reciboMapper'
 import { ReciboImprimible, DatosDepositoSocial } from './components/ReciboImprimible'
 import { generarArchivoARCA, descargarTxtLSD, ReciboArca } from '../src/utils/arcaExporter'
-
-interface BancoOpcion {
-  valor: string
-  etiqueta: string
-  codigo: string
-}
+import { BANCOS_CATALOGO, BancoOpcion } from './utils/bancos'
 
 export default function App() {
   const [rutaCarpeta, setRutaCarpeta] = useState<string>('')
@@ -29,15 +24,17 @@ export default function App() {
   const hoyStr = new Date().toISOString().split('T')[0]
   const [fechaUltimoPago, setFechaUltimoPago] = useState<string>(hoyStr)
   const [periodoPagado, setPeriodoPagado] = useState<string>('')
-  const [bancoCargasSociales, setBancoCargasSociales] = useState<string>('')
-  const [bancoPagoSueldo, setBancoPagoSueldo] = useState<string>('')
+  const [bancoPagoAportes, setBancoPagoAportes] = useState<string>('')
+  const [bancoPagoHaberes, setBancoPagoHaberes] = useState<string>('')
+  const [bancoPagoAportesPersonalizado, setBancoPagoAportesPersonalizado] = useState<string>('')
+  const [bancoPagoHaberesPersonalizado, setBancoPagoHaberesPersonalizado] = useState<string>('')
   const [mostrarCodigo, setMostrarCodigo] = useState<boolean>(true)
   const [incluirScvo, setIncluirScvo] = useState<boolean>(true)
-  const [incluirCct, setIncluirCct] = useState<boolean>(true)
+  const [incluirSeguroCCT, setIncluirSeguroCCT] = useState<boolean>(true)
   const [incluirArt, setIncluirArt] = useState<boolean>(true)
   const [incluirSIPA, setIncluirSIPA] = useState<boolean>(true)
   const [incluirObraSocialPatronal, setIncluirObraSocialPatronal] = useState<boolean>(true)
-  const [valorSeguroCCT, setValorSeguroCCT] = useState<string>('8045.65')
+  const [valorSeguroCCT, setValorSeguroCCT] = useState<number>(8045.65)
   const [incluirSeguroAsimra, setIncluirSeguroAsimra] = useState<boolean>(false)
   const [valorSeguroAsimra, setValorSeguroAsimra] = useState<string>('8648')
   const [incluirFFEP, setIncluirFFEP] = useState<boolean>(false)
@@ -156,10 +153,8 @@ export default function App() {
           return { legajo: empleado.EM_CODIGO, campoUsado: empleado.CATEGORIA_CAMPO, codigoCategoria: empleado.CATEGORIA_CODIGO, categoria: empleado.CATEGORIA_NOMBRE, datosCategoria }
         }))
         console.debug('[DBF] Claves de liquidación:', liquidacionesOrdenadas[0] ? Object.keys(liquidacionesOrdenadas[0]) : [])
-        if (bancosParsed.length > 0) {
-          setBancoCargasSociales(bancosParsed[0].valor)
-          setBancoPagoSueldo(bancosParsed[0].valor)
-        }
+        setBancoPagoAportes('')
+        setBancoPagoHaberes('')
 
         if (res.conceptos && res.conceptos.length > 0) {
           const map: Record<string, string> = {}
@@ -285,7 +280,7 @@ export default function App() {
         liquidacionActual?.IN_FECHA || new Date(),
         {
           incluirScvo,
-          incluirCct,
+          incluirSeguroCCT,
           incluirArt,
           incluirSIPA,
           incluirObraSocialPatronal,
@@ -293,7 +288,7 @@ export default function App() {
           valorFFEP: Number(valorFFEP) || 0,
           incluirSeguroAsimra,
           valorSeguroAsimra: Number(valorSeguroAsimra) || 0,
-          valorSeguroCCT: Number(valorSeguroCCT) || 0,
+          valorSeguroCCT,
           tipoLiquidacion: liquidacionLocal?.IN_ABREVIA,
           periodo: [liquidacionLocal?.IN_DESCRIP, periodoPagado, liquidacionLocal?.IN_ABREVIA].filter(Boolean).join(' '),
           fechaPagoManual,
@@ -365,9 +360,35 @@ export default function App() {
 
 const empleadoActual = empleados.find((e) => String(Number(e.EM_CODIGO)) === String(Number(legajoSeleccionado)))
 const liquidacionActual = liquidaciones.find((l) => l.IN_IDENTIF === idLiqSeleccionada)
+const bancoEmpleadoActual = obtenerBancoEmpleado(empleadoActual, bancosPorCodigo)
+const bancosParaSeleccion = new Map<string, BancoOpcion>()
+;[...BANCOS_CATALOGO, ...bancosDisponibles].forEach((banco) => {
+  const clave = banco.valor.trim().toLocaleUpperCase('es-AR')
+  if (!bancosParaSeleccion.has(clave)) bancosParaSeleccion.set(clave, banco)
+})
+if (bancoEmpleadoActual !== 'S/D') {
+  const claveBancoEmpleado = bancoEmpleadoActual.toLocaleUpperCase('es-AR')
+  if (!bancosParaSeleccion.has(claveBancoEmpleado)) {
+    bancosParaSeleccion.set(claveBancoEmpleado, { valor: bancoEmpleadoActual, etiqueta: bancoEmpleadoActual })
+  }
+}
+const bancosOpciones = Array.from(bancosParaSeleccion.values())
+
+useEffect(() => {
+  setBancoPagoHaberes(bancoEmpleadoActual === 'S/D' ? '' : bancoEmpleadoActual)
+  setBancoPagoHaberesPersonalizado('')
+}, [empleadoActual, bancoEmpleadoActual])
+
+const bancoPagoHaberesValor = bancoPagoHaberes === 'Otro'
+  ? bancoPagoHaberesPersonalizado.trim() || '-'
+  : bancoPagoHaberes
+const bancoPagoAportesValor = bancoPagoAportes === 'Otro'
+  ? bancoPagoAportesPersonalizado.trim() || '-'
+  : bancoPagoAportes
+
 const opcionesConceptos = {
   incluirScvo,
-  incluirCct,
+  incluirSeguroCCT,
   incluirArt,
   incluirSIPA,
   incluirObraSocialPatronal,
@@ -375,11 +396,14 @@ const opcionesConceptos = {
   valorFFEP: Number(valorFFEP) || 0,
   incluirSeguroAsimra,
   valorSeguroAsimra: Number(valorSeguroAsimra) || 0,
-  valorSeguroCCT: Number(valorSeguroCCT) || 0,
+  valorSeguroCCT,
+  nombreEmpresa: empresa?.EM_NOMBRE,
   tipoLiquidacion: liquidacionActual?.IN_ABREVIA,
   periodo: [liquidacionActual?.IN_DESCRIP, periodoPagado, liquidacionActual?.IN_ABREVIA].filter(Boolean).join(' '),
   fechaPagoManual,
   bancosPorCodigo,
+  bancoPagoHaberes: bancoPagoHaberesValor,
+  bancoPagoAportes: bancoPagoAportesValor,
 }
 
 const datosRecibo = legajoSeleccionado && movimientos.length > 0
@@ -401,8 +425,8 @@ const datosRecibo = legajoSeleccionado && movimientos.length > 0
     fechaPagoSueldo: formatearFechaDBFVisual(liquidacionActual?.IN_FECHA),
     fechaUltimoPago: formatearFechaVisual(fechaUltimoPago),
     periodoPagado: periodoPagado,
-    bancoCargasSociales,
-    bancoPagoSueldo,
+    bancoPagoAportes: bancoPagoAportesValor,
+    bancoPagoHaberes: bancoPagoHaberesValor,
   }
   
   return (
@@ -562,6 +586,56 @@ const datosRecibo = legajoSeleccionado && movimientos.length > 0
                   className="w-full rounded border border-slate-600 bg-slate-800 px-2 py-1.5 text-sm text-white focus:border-sky-500 focus:outline-none disabled:opacity-50"
                 />
               </label>
+              <label className="mb-3 block text-[11px] font-semibold text-slate-300">
+                <span className="mb-1 block">Banco Pago de Haberes</span>
+                <select
+                  value={bancoPagoHaberes}
+                  onChange={(e) => setBancoPagoHaberes(e.target.value)}
+                  disabled={!!procesandoLote}
+                  className="w-full rounded border border-slate-600 bg-slate-800 px-2 py-1.5 text-sm text-white focus:border-sky-500 focus:outline-none disabled:opacity-50"
+                >
+                  <option value="">-- Seleccionar banco --</option>
+                  {bancosOpciones.map((banco) => (
+                    <option key={banco.valor} value={banco.valor}>{banco.etiqueta}</option>
+                  ))}
+                </select>
+                {bancoPagoHaberes === 'Otro' && (
+                  <input
+                    type="text"
+                    value={bancoPagoHaberesPersonalizado}
+                    onChange={(e) => setBancoPagoHaberesPersonalizado(e.target.value)}
+                    placeholder="Nombre del banco"
+                    aria-label="Nombre del banco de pago de haberes"
+                    disabled={!!procesandoLote}
+                    className="mt-2 w-full rounded border border-slate-600 bg-slate-800 px-2 py-1.5 text-sm text-white focus:border-sky-500 focus:outline-none disabled:opacity-50"
+                  />
+                )}
+              </label>
+              <label className="mb-3 block text-[11px] font-semibold text-slate-300">
+                <span className="mb-1 block">Banco / Entidad Pago Aportes (F.931)</span>
+                <select
+                  value={bancoPagoAportes}
+                  onChange={(e) => setBancoPagoAportes(e.target.value)}
+                  disabled={!!procesandoLote}
+                  className="w-full rounded border border-slate-600 bg-slate-800 px-2 py-1.5 text-sm text-white focus:border-sky-500 focus:outline-none disabled:opacity-50"
+                >
+                  <option value="">-- Seleccionar banco o entidad --</option>
+                  {bancosOpciones.map((banco) => (
+                    <option key={banco.valor} value={banco.valor}>{banco.etiqueta}</option>
+                  ))}
+                </select>
+                {bancoPagoAportes === 'Otro' && (
+                  <input
+                    type="text"
+                    value={bancoPagoAportesPersonalizado}
+                    onChange={(e) => setBancoPagoAportesPersonalizado(e.target.value)}
+                    placeholder="Nombre del banco o entidad"
+                    aria-label="Nombre del banco o entidad para pago de aportes"
+                    disabled={!!procesandoLote}
+                    className="mt-2 w-full rounded border border-slate-600 bg-slate-800 px-2 py-1.5 text-sm text-white focus:border-sky-500 focus:outline-none disabled:opacity-50"
+                  />
+                )}
+              </label>
               <label className="flex items-center gap-2 mt-3 text-[11px] text-slate-300">
                 <input
                   type="checkbox"
@@ -586,8 +660,8 @@ const datosRecibo = legajoSeleccionado && movimientos.length > 0
                 <label className="flex items-center gap-2 text-[11px] text-slate-300">
                   <input
                     type="checkbox"
-                    checked={incluirCct}
-                    onChange={(e) => setIncluirCct(e.target.checked)}
+                    checked={incluirSeguroCCT}
+                    onChange={(e) => setIncluirSeguroCCT(e.target.checked)}
                     disabled={!!procesandoLote}
                     className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-500"
                   />
@@ -597,8 +671,8 @@ const datosRecibo = legajoSeleccionado && movimientos.length > 0
                     min="0"
                     step="0.01"
                     value={valorSeguroCCT}
-                    onChange={(e) => setValorSeguroCCT(e.target.value)}
-                    disabled={!!procesandoLote || !incluirCct}
+                    onChange={(e) => setValorSeguroCCT(Number(e.target.value) || 0)}
+                    disabled={!!procesandoLote || !incluirSeguroCCT}
                     aria-label="Valor del Seguro de CCT"
                     className="w-28 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-right text-slate-200 disabled:opacity-50"
                   />
@@ -681,7 +755,7 @@ const datosRecibo = legajoSeleccionado && movimientos.length > 0
             <h3 className="text-xs font-bold text-sky-400 uppercase tracking-wider mb-3">
               Constancia de Depósito de Cargas Sociales (Art. 140 LCT)
             </h3>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs text-slate-400 mb-1">Último Pago</label>
                 <input
@@ -701,52 +775,6 @@ const datosRecibo = legajoSeleccionado && movimientos.length > 0
                   disabled={!!procesandoLote}
                   className="w-full bg-slate-900 border border-slate-700 rounded px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-sky-500 disabled:opacity-50"
                 />
-              </div>
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">Pagado con (Cargas Sociales)</label>
-                {bancosDisponibles.length > 0 ? (
-                  <select
-                    value={bancoCargasSociales}
-                    onChange={(e) => setBancoCargasSociales(e.target.value)}
-                    disabled={!!procesandoLote}
-                    className="w-full bg-slate-900 border border-slate-700 rounded px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-sky-500 disabled:opacity-50"
-                  >
-                    {bancosDisponibles.map((b, i) => (
-                      <option key={i} value={b.valor}>{b.etiqueta}</option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    type="text"
-                    value={bancoCargasSociales}
-                    onChange={(e) => setBancoCargasSociales(e.target.value)}
-                    disabled={!!procesandoLote}
-                    className="w-full bg-slate-900 border border-slate-700 rounded px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-sky-500 disabled:opacity-50"
-                  />
-                )}
-              </div>
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">Banco pago de sueldo</label>
-                {bancosDisponibles.length > 0 ? (
-                  <select
-                    value={bancoPagoSueldo}
-                    onChange={(e) => setBancoPagoSueldo(e.target.value)}
-                    disabled={!!procesandoLote}
-                    className="w-full bg-slate-900 border border-slate-700 rounded px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-sky-500 disabled:opacity-50"
-                  >
-                    {bancosDisponibles.map((b, i) => (
-                      <option key={i} value={b.valor}>{b.etiqueta}</option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    type="text"
-                    value={bancoPagoSueldo}
-                    onChange={(e) => setBancoPagoSueldo(e.target.value)}
-                    disabled={!!procesandoLote}
-                    className="w-full bg-slate-900 border border-slate-700 rounded px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-sky-500 disabled:opacity-50"
-                  />
-                )}
               </div>
             </div>
           </div>

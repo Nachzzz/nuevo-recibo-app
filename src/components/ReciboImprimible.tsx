@@ -5,8 +5,8 @@ export interface DatosDepositoSocial {
   fechaPagoSueldo: string
   fechaUltimoPago: string
   periodoPagado: string
-  bancoCargasSociales: string
-  bancoPagoSueldo: string
+  bancoPagoAportes: string
+  bancoPagoHaberes: string
 }
 
 interface Props {
@@ -372,8 +372,8 @@ export function ReciboImprimible({ empresa, empleado, liquidacion, datos, datosD
                 <span className="font-medium text-[10px]">{datosDeposito?.periodoPagado || '-'}</span>
               </td>
               <td className="p-1.5 align-top" colSpan={2}>
-                <span className="block text-[8px] text-gray-600 uppercase font-bold">Pagado con / Banco</span>
-                <span className="font-medium text-[10px] truncate block">{datosDeposito?.bancoCargasSociales || '-'}</span>
+                <span className="block text-[8px] text-gray-600 uppercase font-bold">Lugar de Pago Aportes</span>
+                <span className="font-medium text-[10px] truncate block">{opcionesConceptos.bancoPagoAportes || datosDeposito?.bancoPagoAportes || '-'}</span>
               </td>
             </tr>
           </tbody>
@@ -408,7 +408,7 @@ export function ReciboImprimible({ empresa, empleado, liquidacion, datos, datosD
               <tr key={`contribucion-empleador-${concepto.codigo}-${indice}`} className="border-b border-gray-200">
                 <td className="p-1">{concepto.descripcion}</td>
                 <td className="p-1 text-right font-mono">{formatearCantidad(concepto.cantidad)}</td>
-                <td className="p-1 text-right font-mono text-[#2f5597]">{fmt(concepto.base)}</td>
+                <td className="p-1 text-right font-mono text-[#2f5597]">{Number(concepto.codigo) === 9914 ? '-' : fmt(concepto.base)}</td>
                 <td className="p-1 text-right font-mono">{fmt(concepto.total)}</td>
               </tr>
             ))}
@@ -495,7 +495,7 @@ export function ReciboImprimible({ empresa, empleado, liquidacion, datos, datosD
         Son: <span className="font-bold">{letrasFormateadas}</span>
         <div className="mt-1.5 pt-1.5 border-t border-gray-300 flex flex-wrap gap-x-6 gap-y-1">
           <span><span className="font-bold">Fecha de Pago:</span> {datos.fechaPago || datosDeposito?.fechaPagoSueldo || '-'}</span>
-          <span><span className="font-bold">Lugar de Pago:</span> {datos.lugarPago || datosDeposito?.bancoPagoSueldo || '-'}</span>
+          <span><span className="font-bold">Lugar de Pago:</span> {opcionesConceptos.bancoPagoHaberes || datos.lugarPago || datosDeposito?.bancoPagoHaberes || '-'}</span>
         </div>
       </div>
 
