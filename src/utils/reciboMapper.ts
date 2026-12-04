@@ -124,13 +124,13 @@ export const obtenerBancoEmpleado = (
     if (valor && !Number.isFinite(Number(valor))) return valor
   }
 
-  const camposCodigo = [...camposBanco, 'EM_TPOCTA', 'Em_tpocta']
+  const camposCodigo = [...camposBanco, 'CB_CODIGO', 'Cb_codigo']
   for (const campo of camposCodigo) {
     const valor = String(empleado[campo] ?? '').trim()
     if (!valor) continue
-    if (!Number.isFinite(Number(valor))) return valor
-    const codigo = String(Number(valor))
-    if (bancosPorCodigo[codigo]) return bancosPorCodigo[codigo]
+    if (bancosPorCodigo[valor]) return bancosPorCodigo[valor]
+    const codigoNumerico = Number(valor)
+    if (Number.isFinite(codigoNumerico) && bancosPorCodigo[String(codigoNumerico)]) return bancosPorCodigo[String(codigoNumerico)]
   }
 
   return 'S/D'
